@@ -242,6 +242,28 @@ std::vector<ItemEntry> sceneItems(const SceneEntry &entry)
 	return items;
 }
 
+std::vector<ItemKey> selectedSceneItems(const SceneEntry &entry)
+{
+	std::vector<ItemKey> items;
+	struct Context {
+		const SceneEntry &entry;
+		std::vector<ItemKey> &items;
+	} context{entry, items};
+	obs_scene_enum_items(
+		obs_scene_from_source(entry.source.get()),
+		[](obs_scene_t *, obs_sceneitem_t *item, void *opaque) {
+			if (visualItem(item) && obs_sceneitem_selected(item)) {
+				auto &ctx = *static_cast<Context *>(opaque);
+				auto *source = obs_sceneitem_get_source(item);
+				ctx.items.push_back(
+					{{ctx.entry.uuid, obs_sceneitem_get_id(item)}, obs_source_get_uuid(source)});
+			}
+			return true;
+		},
+		&context);
+	return items;
+}
+
 Snapshots inspect(const SceneEntry *entry, const LinkConfig &config)
 {
 	SceneAccess access{config, {}, nullptr, nullptr, {}};

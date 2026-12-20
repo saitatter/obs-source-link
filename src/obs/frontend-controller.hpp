@@ -29,6 +29,7 @@ public:
 	const std::vector<SceneEntry> &scenes() const { return scenes_; }
 	const LinkManager &links() const { return links_; }
 	std::vector<ItemEntry> items() const;
+	std::optional<LinkConfig> draftFromSelection() const;
 	Snapshots snapshots(const LinkConfig &config) const;
 	uint64_t generation() const { return observer_.generation(); }
 

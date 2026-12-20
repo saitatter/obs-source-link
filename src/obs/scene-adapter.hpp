@@ -35,6 +35,7 @@ struct WriteResult {
 std::vector<SceneEntry> frontendScenes();
 std::string editedScene();
 std::vector<ItemEntry> sceneItems(const SceneEntry &entry);
+std::vector<ItemKey> selectedSceneItems(const SceneEntry &entry);
 Snapshots inspect(const SceneEntry *entry, const LinkConfig &config);
 WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline, const Write &write);
 

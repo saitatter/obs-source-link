@@ -213,6 +213,34 @@ std::vector<ItemEntry> FrontendController::items() const
 	return selected ? sceneItems(*selected) : std::vector<ItemEntry>{};
 }
 
+std::optional<LinkConfig> FrontendController::draftFromSelection() const
+{
+	const auto *current = scene(selected_);
+	if (!current)
+		return std::nullopt;
+	const auto picked = selectedSceneItems(*current);
+	if (picked.size() != 2)
+		return std::nullopt;
+
+	LinkConfig config;
+	config.items = {picked[0], picked[1]};
+	const auto pair = inspect(current, config);
+	if (pair[0].status == Status::Active && pair[1].status == Status::Active) {
+		if (const auto insets = capture(pair[0].pose, pair[1].pose);
+		    insets && apertureFitsSource(*insets, pair[1].width, pair[1].height)) {
+			config.aperture = *insets;
+			return config;
+		}
+		if (const auto insets = capture(pair[1].pose, pair[0].pose);
+		    insets && apertureFitsSource(*insets, pair[0].width, pair[0].height)) {
+			std::swap(config.items[0], config.items[1]);
+			config.aperture = *insets;
+			return config;
+		}
+	}
+	return config;
+}
+
 Snapshots FrontendController::snapshots(const LinkConfig &config) const
 {
 	return inspect(scene(config.items[0].placement.sceneUuid), config);

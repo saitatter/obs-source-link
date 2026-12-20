@@ -68,13 +68,19 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	table_->setSelectionMode(QAbstractItemView::SingleSelection);
 	table_->setHeaderLabels({label("Column.Enabled"), label("Column.Content"), label("Column.Frame"),
 				 label("Column.Mode"), label("Column.Status")});
-	table_->header()->setSectionResizeMode(QHeaderView::Interactive);
-	table_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-	table_->header()->setSectionResizeMode(1, QHeaderView::Stretch);
-	table_->header()->setSectionResizeMode(2, QHeaderView::Stretch);
-	table_->header()->setStretchLastSection(false);
-	table_->header()->resizeSection(3, 45);
-	table_->header()->resizeSection(4, 75);
+	auto *header = table_->header();
+	header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+	header->setStyleSheet("QHeaderView::section { padding: 4px 8px; }");
+	header->setMinimumSectionSize(36);
+	header->setSectionResizeMode(QHeaderView::Interactive);
+	header->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+	header->setSectionResizeMode(1, QHeaderView::Stretch);
+	header->setSectionResizeMode(2, QHeaderView::Stretch);
+	header->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+	header->setStretchLastSection(false);
+	header->resizeSection(4, 110);
+	table_->headerItem()->setTextAlignment(0, Qt::AlignCenter);
+	table_->headerItem()->setTextAlignment(3, Qt::AlignCenter);
 	table_->setMinimumHeight(105);
 	layout->addWidget(table_, 1);
 	detail_ = new QLabel;
@@ -89,6 +95,8 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	auto *buttons = new QGridLayout;
 	add_ = new QPushButton(label("Dock.Add"));
 	add_->setObjectName("addLink");
+	addSelection_ = new QPushButton(label("Dock.AddFromSelection"));
+	addSelection_->setObjectName("addFromSelection");
 	edit_ = new QPushButton(label("Dock.Edit"));
 	edit_->setObjectName("editLink");
 	duplicate_ = new QPushButton(label("Dock.Duplicate"));
@@ -97,11 +105,12 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	pause_->setToolTip(label("Dock.PauseTooltip"));
 	sync_ = new QPushButton(label("Dock.Sync"));
 	buttons->addWidget(add_, 0, 0);
-	buttons->addWidget(edit_, 0, 1);
-	buttons->addWidget(duplicate_, 1, 0);
-	buttons->addWidget(remove_, 1, 1);
-	buttons->addWidget(pause_, 2, 0);
+	buttons->addWidget(addSelection_, 0, 1);
+	buttons->addWidget(edit_, 1, 0);
+	buttons->addWidget(duplicate_, 1, 1);
+	buttons->addWidget(remove_, 2, 0);
 	buttons->addWidget(sync_, 2, 1);
+	buttons->addWidget(pause_, 3, 0, 1, 2);
 	layout->addLayout(buttons);
 
 	connect(scenes_, &QComboBox::currentIndexChanged, this, [this] {
@@ -122,6 +131,7 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 		});
 	});
 	connect(add_, &QPushButton::clicked, this, [this] { openEditor(true); });
+	connect(addSelection_, &QPushButton::clicked, this, [this] { openEditorFromSelection(); });
 	connect(edit_, &QPushButton::clicked, this, [this] { openEditor(false); });
 	connect(duplicate_, &QPushButton::clicked, this, [this] { openEditor(false, true); });
 	connect(remove_, &QPushButton::clicked, this, [this] {
@@ -181,6 +191,7 @@ void SourceLinksDock::refresh()
 		row->setText(3, label(config.direction == Direction::Bidirectional    ? "Short.Both"
 				      : config.direction == Direction::FrameToContent ? "Short.Frame"
 										      : "Short.Content"));
+		row->setTextAlignment(3, Qt::AlignCenter);
 		row->setToolTip(3, directionText(config.direction));
 		const auto status = link.runtime.status;
 		row->setText(4, statusText(status));
@@ -200,6 +211,7 @@ void SourceLinksDock::refresh()
 	pause_->setText(label(controller_.paused() ? "Dock.ResumeAll" : "Dock.PauseAll"));
 	pause_->setEnabled(controller_.editable());
 	add_->setEnabled(controller_.editable() && items.size() >= 2);
+	addSelection_->setEnabled(add_->isEnabled());
 	selectionChanged();
 }
 
@@ -232,6 +244,19 @@ void SourceLinksDock::openEditor(bool add, bool duplicate)
 	}
 	feedback({});
 	(new LinkEditorDialog(controller_, std::move(existing), duplicate, this))->open();
+}
+
+void SourceLinksDock::openEditorFromSelection()
+{
+	if (!controller_.editable())
+		return;
+	auto draft = controller_.draftFromSelection();
+	if (!draft) {
+		feedback(label("Error.Selection"));
+		return;
+	}
+	feedback({});
+	(new LinkEditorDialog(controller_, std::move(draft), true, this))->open();
 }
 
 void SourceLinksDock::command(const std::string &id, bool enable, bool sync)
