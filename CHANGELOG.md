@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Added **Add from selection** in the Source Links dock to pre-populate a link (and capture aperture insets when aligned) from two selected visual sources in the current scene.
+
+### Fixes
+
+- Improved dock column header padding, alignment and sizing so column labels no longer crowd section dividers.
+
+### CI & Build
+
+- Disabled automatic GitHub Releases on tag push in the Push workflow.
+- Relicensed original project code under GNU AGPLv3 (`AGPL-3.0-or-later`) while preserving upstream `obs-plugintemplate` notices.
+
+### Docs
+
+- Added repository working rules in `AGENTS.md`.
+
 ## 0.1.0
 
 - Added the Source Links dock for pairing existing visual scene items.
