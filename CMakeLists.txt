@@ -32,7 +32,8 @@ find_package(obs-frontend-api REQUIRED)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Core)
 
 add_library(
-  ${CMAKE_PROJECT_NAME} MODULE
+  ${CMAKE_PROJECT_NAME}
+  MODULE
   src/plugin-main.cpp
   src/obs/scene-adapter.cpp
   src/obs/scene-observer.cpp

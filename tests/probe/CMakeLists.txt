@@ -1,5 +1,8 @@
 add_library(
-  obs-source-link-probe MODULE probe.cpp storage-tests.cpp
+  obs-source-link-probe
+  MODULE
+  probe.cpp
+  storage-tests.cpp
   "${PROJECT_SOURCE_DIR}/src/obs/scene-adapter.cpp"
   "${PROJECT_SOURCE_DIR}/src/obs/collection-storage.cpp"
 )
