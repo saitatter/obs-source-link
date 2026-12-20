@@ -186,6 +186,7 @@ void FrontendController::updateSelection()
 		return;
 	selected_ = manual_.empty() ? editedScene() : manual_;
 	watch();
+	syncBorderFilters();
 	refreshDock();
 }
 
@@ -318,6 +319,7 @@ void FrontendController::reconcileLinks(const EventBatch &batch, bool all)
 		refreshScenes();
 	else if (changed)
 		refreshDock();
+	syncBorderFilters();
 	updateTimers();
 
 	if (diagnostics_) {
@@ -334,10 +336,8 @@ void FrontendController::process(Link &link, const std::array<Observation, 2> &e
 	if (paused_ || !link.config.enabled) {
 		link.runtime.status = Status::Paused;
 		link.runtime.visibility.pending.reset();
-		syncBorderFilter(entry, link.config, false);
 		return;
 	}
-	syncBorderFilter(entry, link.config, true);
 	const auto prior = link.runtime.status;
 	const auto current = inspect(entry, link.config);
 	const auto forced = link.runtime.forced;
@@ -374,6 +374,32 @@ void FrontendController::process(Link &link, const std::array<Observation, 2> &e
 	    (link.runtime.status == Status::Failed || link.runtime.status == Status::Conflict))
 		obs_log(LOG_WARNING, "Link %s suspended (%s)", link.config.id.c_str(),
 			link.runtime.status == Status::Conflict ? "competing transforms" : "transform verification");
+}
+
+void FrontendController::syncBorderFilters()
+{
+	std::map<std::string, const Link *> winners;
+	for (const auto &[id, link] : links_.links()) {
+		const auto &frame = link.config.items[1];
+		if (link.config.removed[1] || frame.sourceUuid.empty())
+			continue;
+		const bool inSelected = frame.placement.sceneUuid == selected_;
+		const bool wantsFilter = !paused_ && link.config.enabled && link.config.mode == Mode::Aperture &&
+					 std::abs(link.config.borderScale - 1.0) > 1e-4;
+		auto [it, inserted] = winners.emplace(frame.sourceUuid, &link);
+		if (inserted)
+			continue;
+		const bool prevInSelected = it->second->config.items[1].placement.sceneUuid == selected_;
+		const bool prevWants = !paused_ && it->second->config.enabled &&
+				       it->second->config.mode == Mode::Aperture &&
+				       std::abs(it->second->config.borderScale - 1.0) > 1e-4;
+		if (inSelected && !prevInSelected)
+			it->second = &link;
+		else if (inSelected == prevInSelected && wantsFilter && !prevWants)
+			it->second = &link;
+	}
+	for (const auto &[sourceUuid, link] : winners)
+		syncBorderFilter(scene(link->config.items[1].placement.sceneUuid), link->config, !paused_);
 }
 
 void FrontendController::updateTimers()
@@ -445,6 +471,7 @@ QString FrontendController::saveLink(LinkConfig config)
 	links_.reset(link, driver);
 	watch();
 	process(link, {});
+	syncBorderFilters();
 	updateTimers();
 	obs_frontend_save();
 	refreshDock();
@@ -489,6 +516,7 @@ void FrontendController::removeLink(const std::string &id)
 	if (const auto *existing = links_.find(id))
 		syncBorderFilter(scene(existing->config.items[1].placement.sceneUuid), existing->config, false);
 	links_.erase(id);
+	syncBorderFilters();
 	watch();
 	obs_frontend_save();
 	refreshDock();

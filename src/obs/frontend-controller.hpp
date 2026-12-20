@@ -56,6 +56,7 @@ private:
 	void process(Link &link, const std::array<Observation, 2> &events,
 		     const std::array<Observation, 2> &visibilityEvents = {});
 	void updateTimers();
+	void syncBorderFilters();
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();
 
