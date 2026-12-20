@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include "scene-adapter.hpp"
+
+#include <QObject>
+#include <QThread>
+
+#include <functional>
+#include <map>
+#include <mutex>
+#include <set>
+
+namespace sl {
+
+struct ItemEvents {
+	Observation transform{};
+	bool removed{};
+};
+
+struct EventBatch {
+	uint64_t generation{};
+	std::map<Placement, ItemEvents> items;
+	bool topology{};
+	uint64_t notifications{};
+};
+
+class SceneObserver {
+public:
+	SceneObserver(QObject &context, std::function<void()> dispatch);
+	~SceneObserver();
+	void start();
+	void stop();
+	void watch(const std::vector<SceneEntry> &scenes, const std::set<std::string> &sceneIds,
+		   std::set<Placement> endpoints);
+	EventBatch take();
+	uint64_t generation() const { return generation_; }
+	WriteResult write(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
+			  const Write &write);
+
+private:
+	struct Watch;
+	void submit(const Watch *watch, obs_sceneitem_t *item, bool removed, bool topology);
+	static void transformed(void *data, calldata_t *params);
+	static void removed(void *data, calldata_t *params);
+	static void added(void *data, calldata_t *);
+	static void renamed(void *data, calldata_t *);
+
+	QObject &context_;
+	std::function<void()> dispatch_;
+	QThread *const uiThread_;
+	std::mutex mutex_;
+	uint64_t generation_{}, sequence_{};
+	EventBatch batch_;
+	std::set<Placement> endpoints_;
+	std::map<std::string, std::unique_ptr<Watch>> watches_;
+	std::optional<Placement> writing_;
+	bool scheduled_{}, accepting_{};
+};
+
+} // namespace sl

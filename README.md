@@ -1,59 +1,57 @@
-# OBS Plugin Template
+# OBS Source Link
 
-## Introduction
+Source Links is a native OBS Studio dock that keeps two scene items aligned. Put a camera or another visual item inside the rectangular opening of an overlay. Both items remain ordinary OBS sources.
 
-The plugin template is meant to be used as a starting point for OBS Studio plugin development. It includes:
+![Source Links dock running on OBS Studio 31.1.1](docs/screenshots/dock.png)
 
-* Boilerplate plugin source code
-* A CMake project file
-* GitHub Actions workflows and repository actions
+## Install on Windows x64
 
-## Supported Build Environments
+Close OBS. Extract the package's `obs-source-link` directory to `%ProgramData%\obs-studio\plugins`. The DLL should be at `%ProgramData%\obs-studio\plugins\obs-source-link\bin\64bit\obs-source-link.dll`. The locale should be under the same plugin directory at `data\locale\en-US.ini`.
 
-| Platform  | Tool   |
-|-----------|--------|
-| Windows   | Visual Studio 17 2022 |
-| macOS     | XCode 16.0 |
-| Windows, macOS  | CMake 3.30.5 |
-| Ubuntu 24.04 | CMake 3.28.3 |
-| Ubuntu 24.04 | `ninja-build` |
-| Ubuntu 24.04 | `pkg-config`
-| Ubuntu 24.04 | `build-essential` |
+For portable OBS, copy the DLL into `obs-plugins\64bit` at the portable OBS root and the package's `data` directory to `data\obs-plugins\obs-source-link` at that root.
 
-## Quick Start
+Start OBS and open **Docks → Source Links**. Upgrade by replacing the plugin files while OBS is closed. To uninstall, close OBS and remove the plugin files from the installation location. OBS can still render the items at their last saved positions.
 
-An absolute bare-bones [Quick Start Guide](https://github.com/obsproject/obs-plugintemplate/wiki/Quick-Start-Guide) is available in the wiki.
+Windows x64 builds were exercised in OBS Studio 31.1.1, 32.1.2 and 33.0.1. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for the checks run and remaining coverage.
 
-## Documentation
+## Link a camera and a frame
 
-All documentation can be found in the [Plugin Template Wiki](https://github.com/obsproject/obs-plugintemplate/wiki).
+1. Add both items directly to a scene. Place the overlay above the camera in the OBS Sources list.
+2. Open **Source Links**, choose **Add**, and select the camera as **Content (A)** and the PNG as **Frame (B)**.
+3. Choose **Aperture**. Enter the four insets in normalized coordinates or source pixels. You can also position the sources by hand and select **Capture current placement**. Both items must have matching rotations and the camera must fit inside the frame.
+4. Choose a direction. **Content drives frame** makes the frame follow the camera. **Frame drives content** reverses that behavior. **Bidirectional** follows the most recent valid edit and lets you choose the authority for the first sync.
+5. Review the predicted position and size in the dialog and click **Apply**.
 
-Suggested reading to get up and running:
+For a 1000 × 600 overlay with an opening from (100, 120) to (950, 540), enter source-pixel insets of **100 left, 120 top, 50 right, 60 bottom**. These correspond to **0.10, 0.20, 0.05, 0.10** in normalized units. The aperture is stored proportionally. **Fixed outer margins** instead uses canvas pixels between the two outer rectangles. PNG artwork still stretches in that mode.
 
-* [Getting started](https://github.com/obsproject/obs-plugintemplate/wiki/Getting-Started)
-* [Build system requirements](https://github.com/obsproject/obs-plugintemplate/wiki/Build-System-Requirements)
-* [Build system options](https://github.com/obsproject/obs-plugintemplate/wiki/CMake-Build-System-Options)
+![Rotated frame and content captured from the OBS renderer](docs/screenshots/rotated-aperture.png)
 
-## GitHub Actions & CI
+Use the checkbox to pause a link persistently. **Pause all** applies until the collection is reopened. **Sync now** retries the selected link, and **Edit / Rebind** changes placements after removal. In Studio Mode the dock follows the preview scene by default. Links in other scenes still run.
 
-Default GitHub Actions workflows are available for the following repository actions:
+## Supported geometry
 
-* `push`: Run for commits or tags pushed to `master` or `main` branches.
-* `pr-pull`: Run when a Pull Request has been pushed or synchronized.
-* `dispatch`: Run when triggered by the workflow dispatch in GitHub's user interface.
-* `build-project`: Builds the actual project and is triggered by other workflows.
-* `check-format`: Checks CMake and plugin source code formatting and is triggered by other workflows.
+Links synchronize movement, independent X/Y scale and rotation. The camera can be cropped with OBS controls. Use positive scales and **No bounds** on both items, and keep the frame uncropped. Links use distinct direct visual scene items in the same top-level scene. Each item can belong to one enabled link. A follower with the native OBS lock can still follow.
 
-The workflows make use of GitHub repository actions (contained in `.github/actions`) and build scripts (contained in `.github/scripts`) which are not needed for local development, but might need to be adjusted if additional/different steps are required to build the plugin.
+Aperture mode stretches the content to fill the opening. OBS native undo may restore one item at a time, and the link can reconcile after undo. Pause a link to edit either placement independently. When both placements are edited together, a relationship that already holds needs zero writes. A missing source stays unresolved until rebound.
 
-### Retrieving build artifacts
+## Build and test
 
-Successful builds on GitHub Actions will produce build artifacts that can be downloaded for testing. These artifacts are commonly simple archives and will not contain package installers or installation programs.
+Windows x64 requires Visual Studio 2022 with C++ desktop tools, Windows SDK 10.0.22621 and CMake 3.28 or newer. The template downloads and verifies its pinned OBS and Qt dependencies.
 
-### Building a Release
+```powershell
+cmake --preset windows-x64
+cmake --build --preset windows-x64
+ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+cmake --install build_x64 --config RelWithDebInfo --prefix release/RelWithDebInfo
+cmake -E chdir release/RelWithDebInfo cmake -E tar cf ../obs-source-link-0.1.0-windows-x64.zip --format=zip obs-source-link
+```
 
-To create a release, an appropriately named tag needs to be pushed to the `main`/`master` branch using semantic versioning (e.g., `12.3.4`, `23.4.5-beta2`). A draft release will be created on the associated repository with generated installer packages or installation programs attached as release artifacts.
+The geometry and synchronization tests also build independently.
 
-## Signing and Notarizing on macOS
+```powershell
+cmake -S . -B build-core -DSOURCE_LINK_BUILD_PLUGIN=OFF -DBUILD_TESTING=ON
+cmake --build build-core --config Debug
+ctest --test-dir build-core -C Debug --output-on-failure
+```
 
-Basic concepts of codesigning and notarization on macOS are explained in the correspodning [Wiki article](https://github.com/obsproject/obs-plugintemplate/wiki/Codesigning-On-macOS) which has a specific section for the [GitHub Actions setup](https://github.com/obsproject/obs-plugintemplate/wiki/Codesigning-On-macOS#setting-up-code-signing-for-github-actions).
+See [native verification](docs/MANUAL_TESTS.md) for the disposable OBS probe and fixture instructions. The project retains the [OBS plugin template](https://github.com/obsproject/obs-plugintemplate) license and build infrastructure. See [LICENSE](LICENSE).

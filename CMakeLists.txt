@@ -1,39 +1,58 @@
 cmake_minimum_required(VERSION 3.28...3.30)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
+option(SOURCE_LINK_BUILD_PLUGIN "Build the OBS module" ON)
+if(SOURCE_LINK_BUILD_PLUGIN)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
+  project(${_name} VERSION ${_version})
+else()
+  project(obs-source-link VERSION 0.1.0 LANGUAGES CXX)
+endif()
 
-project(${_name} VERSION ${_version})
+include(CTest)
+add_subdirectory(src/core)
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()
+if(NOT SOURCE_LINK_BUILD_PLUGIN)
+  return()
+endif()
 
-option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" OFF)
-option(ENABLE_QT "Use Qt functionality" OFF)
+option(ENABLE_FRONTEND_API "Use obs-frontend-api for UI functionality" ON)
+option(ENABLE_QT "Use Qt functionality" ON)
+if(NOT ENABLE_FRONTEND_API OR NOT ENABLE_QT)
+  message(FATAL_ERROR "The Source Links dock requires ENABLE_FRONTEND_API and ENABLE_QT.")
+endif()
 
 include(compilerconfig)
 include(defaults)
 include(helpers)
 
-add_library(${CMAKE_PROJECT_NAME} MODULE)
-
 find_package(libobs REQUIRED)
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::libobs)
+find_package(obs-frontend-api REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Core)
 
-if(ENABLE_FRONTEND_API)
-  find_package(obs-frontend-api REQUIRED)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE OBS::obs-frontend-api)
-endif()
-
-if(ENABLE_QT)
-  find_package(Qt6 COMPONENTS Widgets Core)
-  target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE Qt6::Core Qt6::Widgets)
-  target_compile_options(
-    ${CMAKE_PROJECT_NAME}
-    PRIVATE $<$<C_COMPILER_ID:Clang,AppleClang>:-Wno-quoted-include-in-framework-header -Wno-comma>
-  )
-  set_target_properties(
-    ${CMAKE_PROJECT_NAME}
-    PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON
-  )
-endif()
-
-target_sources(${CMAKE_PROJECT_NAME} PRIVATE src/plugin-main.c)
-
+add_library(
+  ${CMAKE_PROJECT_NAME} MODULE
+  src/plugin-main.cpp
+  src/obs/scene-adapter.cpp
+  src/obs/scene-observer.cpp
+  src/obs/frontend-controller.cpp
+  src/obs/collection-storage.cpp
+  src/ui/source-links-dock.cpp
+  src/ui/link-editor-dialog.cpp
+)
+target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_20)
+target_link_libraries(
+  ${CMAKE_PROJECT_NAME}
+  PRIVATE source-link-core OBS::libobs OBS::obs-frontend-api Qt6::Core Qt6::Widgets
+)
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
+if(WIN32)
+  install(FILES LICENSE README.md DESTINATION "${CMAKE_PROJECT_NAME}")
+  install(DIRECTORY docs/ DESTINATION "${CMAKE_PROJECT_NAME}/docs")
+endif()
+
+option(SOURCE_LINK_BUILD_OBS_PROBE "Build the disposable OBS integration probe" OFF)
+if(SOURCE_LINK_BUILD_OBS_PROBE)
+  add_subdirectory(tests/probe)
+endif()

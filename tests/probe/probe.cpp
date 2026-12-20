@@ -1,0 +1,735 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "core/geometry.hpp"
+#include "obs/collection-storage.hpp"
+#include "obs/scene-adapter.hpp"
+
+#include <obs-frontend-api.h>
+#include <obs-module.h>
+#include <graphics/matrix4.h>
+#include <util/config-file.h>
+#include <util/platform.h>
+
+#include <QAction>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDialog>
+#include <QDockWidget>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFileInfo>
+#include <QImage>
+#include <QFile>
+#include <QLabel>
+#include <QMainWindow>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QTextStream>
+#include <QTimer>
+#include <QTreeWidget>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <stdexcept>
+
+OBS_DECLARE_MODULE()
+
+using namespace sl;
+void storageTests();
+
+namespace {
+
+constexpr auto dockName = "obs-source-link.dock";
+constexpr std::array aperturePixels{100., 120., 50., 60.};
+QTextStream *results;
+
+void require(bool value, const char *text)
+{
+	if (!value)
+		throw std::runtime_error(text);
+}
+
+void report(const QString &message)
+{
+	*results << message << Qt::endl;
+	blog(LOG_INFO, "[source-link-probe] %s", message.toUtf8().constData());
+}
+
+template<typename T> T *find(QObject *object, const char *name)
+{
+	auto *child = object->findChild<T *>(QString::fromLatin1(name));
+	require(child != nullptr, name);
+	return child;
+}
+
+void settle(int milliseconds = 30)
+{
+	QEventLoop loop;
+	QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
+	loop.exec();
+}
+
+bool wait(const std::function<bool()> &condition, int timeout = 1000)
+{
+	QElapsedTimer clock;
+	clock.start();
+	while (!condition() && clock.elapsed() < timeout)
+		settle(5);
+	return condition();
+}
+
+obs_sceneitem_t *image(obs_scene_t *scene, const QString &name, const QString &filename)
+{
+	DataRef settings{obs_data_create()};
+	obs_data_set_string(settings.get(), "file",
+			    (qEnvironmentVariable("OBS_SOURCE_LINK_FIXTURES") + "/" + filename).toUtf8().constData());
+	SourceRef source{obs_source_create("image_source", name.toUtf8().constData(), settings.get(), nullptr)};
+	require(source != nullptr, "image source created");
+	auto *item = obs_scene_add(scene, source.get());
+	require(item != nullptr, "image scene item created");
+	require(wait([&] { return obs_source_get_width(source.get()) > 0; }), "fixture image decoded");
+	return item;
+}
+
+void transform(obs_sceneitem_t *item, float x, float y, float sx, float sy, float angle, uint32_t align)
+{
+	obs_transform_info info{};
+	obs_sceneitem_get_info2(item, &info);
+	info.pos = {x, y};
+	info.scale = {sx, sy};
+	info.rot = angle;
+	info.alignment = align;
+	obs_sceneitem_set_info2(item, &info);
+}
+
+LinkConfig config(const SceneEntry &scene, obs_sceneitem_t *content, obs_sceneitem_t *frame)
+{
+	LinkConfig link;
+	std::array items{content, frame};
+	for (std::size_t i = 0; i < items.size(); ++i)
+		link.items[i] = {{scene.uuid, obs_sceneitem_get_id(items[i])},
+				 obs_source_get_uuid(obs_sceneitem_get_source(items[i]))};
+	link.aperture = {.1, .2, .05, .1};
+	return link;
+}
+
+double cornerError(const Pose &a, const Pose &b)
+{
+	double largest = 0;
+	const auto expected = corners(a);
+	const auto actual = corners(b);
+	for (std::size_t i = 0; i < expected.size(); ++i)
+		largest = std::max(largest, std::hypot(expected[i].x - actual[i].x, expected[i].y - actual[i].y));
+	return largest;
+}
+
+void nativeGeometry(const SceneEntry &scene, const LinkConfig &link, obs_sceneitem_t *content)
+{
+	obs_sceneitem_crop crop{160, 60, 160, 60};
+	obs_sceneitem_set_crop(content, &crop);
+	settle();
+	double maxError = 0;
+	double maxDrawError = 0;
+	unsigned count = 0;
+	for (auto h : {OBS_ALIGN_LEFT, 0, OBS_ALIGN_RIGHT})
+		for (auto v : {OBS_ALIGN_TOP, 0, OBS_ALIGN_BOTTOM})
+			for (float angle : {0, 30, 90, 180}) {
+				transform(content, 441, 355, .45f, .29f, angle, h | v);
+				const auto baseline = inspect(&scene, link);
+				require(baseline[0].matrixCurrent, "current cropped box");
+				const double r = angle * std::numbers::pi / 180;
+				const Pose desired{{221.17, 199.19},
+						   {std::cos(r), std::sin(r)},
+						   {-std::sin(r), std::cos(r)},
+						   503.35,
+						   366.23};
+				const auto result = apply(&scene, link, baseline, {Endpoint::Content, desired});
+				require(result.result == ApplyResult::Applied && result.observed->matrixCurrent,
+					"synchronous setter and current native matrix");
+				const auto error = cornerError(desired, result.observed->pose);
+				maxError = std::max(maxError, error);
+				require(error <= 1, "all alignments stay within one canvas pixel");
+				require(result.observed->alignment == (h | v) && result.observed->crop[0] == 160,
+					"native crop and alignment preserved");
+				matrix4 draw;
+				obs_sceneitem_get_draw_transform(content, &draw);
+				const auto box = corners(result.observed->pose);
+				for (std::size_t i = 0; i < box.size(); ++i) {
+					vec3 point;
+					vec3_set(&point, (i % 2) ? 1600.f : 0.f, (i / 2) ? 960.f : 0.f, 0.f);
+					vec3_transform(&point, &point, &draw);
+					const auto errorDraw = std::hypot(point.x - box[i].x, point.y - box[i].y);
+					maxDrawError = std::max(maxDrawError, errorDraw);
+					require(errorDraw <= .01, "draw corners match editor box");
+				}
+				++count;
+			}
+	report(QString("Native alignment cases=%1 maxCornerError=%2 maxDrawBoxError=%3")
+		       .arg(count)
+		       .arg(maxError, 0, 'f', 5)
+		       .arg(maxDrawError, 0, 'f', 5));
+	const obs_sceneitem_crop noCrop{};
+	obs_sceneitem_set_crop(content, &noCrop);
+}
+
+void choose(QComboBox *combo, const QString &name)
+{
+	for (int i = 1; i < combo->count(); ++i)
+		if (combo->itemText(i).startsWith(name + " (#")) {
+			combo->setCurrentIndex(i);
+			return;
+		}
+	throw std::runtime_error(("Missing selector item: " + name).toStdString());
+}
+
+QDialog *editor(QWidget *panel, const char *button)
+{
+	find<QPushButton>(panel, button)->click();
+	auto dialogs = panel->findChildren<QDialog *>();
+	for (auto *dialog : dialogs)
+		if (dialog->isVisible() && dialog->findChild<QPushButton *>("applyLink"))
+			return dialog;
+	throw std::runtime_error("Link editor did not open");
+}
+
+void applyEditor(QDialog *dialog)
+{
+	auto *applyButton = find<QPushButton>(dialog, "applyLink");
+	const auto preview = find<QLabel>(dialog, "geometryPreview")->text();
+	if (!applyButton->isEnabled())
+		throw std::runtime_error(("Editor blocked: " + preview).toStdString());
+	applyButton->click();
+	settle();
+}
+
+void addLink(QWidget *panel, const QString &content, const QString &frame, bool capture = false)
+{
+	auto *dialog = editor(panel, "addLink");
+	choose(find<QComboBox>(dialog, "contentEndpoint"), content);
+	choose(find<QComboBox>(dialog, "frameEndpoint"), frame);
+	find<QComboBox>(dialog, "linkUnits")->setCurrentIndex(1);
+	if (capture) {
+		find<QPushButton>(dialog, "captureAperture")->click();
+	} else {
+		for (std::size_t i = 0; i < aperturePixels.size(); ++i) {
+			const std::array names{"Editor.Left", "Editor.Top", "Editor.Right", "Editor.Bottom"};
+			find<QDoubleSpinBox>(dialog, names[i])->setValue(aperturePixels[i]);
+		}
+	}
+	applyEditor(dialog);
+}
+
+void drive(const SceneEntry &scene, const LinkConfig &link, Endpoint driver, obs_sceneitem_t *item, int step)
+{
+	const auto before = inspect(&scene, link);
+	const auto i = index(driver);
+	transform(item, 520.f + static_cast<float>(step) * 8, 400.f, .56f, .31f, 17.f + static_cast<float>(step),
+		  OBS_ALIGN_RIGHT | OBS_ALIGN_BOTTOM);
+	const auto intended = inspect(&scene, link)[i];
+	require(!samePose(before[i].pose, intended.pose), "test fixture driver moved");
+	require(wait([&] {
+			const auto pair = inspect(&scene, link);
+			const auto desired = solve(link, Endpoint::Frame, pair[1].pose);
+			return desired && samePose(pair[0].pose, *desired, 1.0);
+		}),
+		"native edit settled within one canvas pixel");
+	require(samePose(inspect(&scene, link)[i].pose, intended.pose, .05), "driver stayed where edited");
+}
+
+void previewGestures(QMainWindow *window, const SceneEntry &scene, const LinkConfig &link, obs_sceneitem_t *content,
+		     obs_sceneitem_t *frame)
+{
+	window->resize(1200, 840);
+	window->show();
+	auto *preview = find<QWidget>(window, "preview");
+	transform(content, 420, 285, .25f, .25f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	obs_sceneitem_set_locked(frame, true);
+	obs_sceneitem_select(frame, false);
+	obs_sceneitem_select(content, true);
+	settle(100);
+	require(preview->isVisible(), "native preview visible");
+	obs_video_info video{};
+	require(obs_get_video_info(&video), "canvas video info");
+	const auto scale =
+		std::min((preview->width() - 20.) / video.base_width, (preview->height() - 20.) / video.base_height);
+	const auto topLeft = QPointF((preview->width() - video.base_width * scale) / 2,
+				     (preview->height() - video.base_height * scale) / 2);
+	const auto send = [preview](QEvent::Type type, QPointF point, Qt::MouseButton button,
+				    Qt::MouseButtons buttons) {
+		QMouseEvent event(type, point, preview->mapToGlobal(point), button, buttons, Qt::NoModifier);
+		QCoreApplication::sendEvent(preview, &event);
+	};
+	const auto aligned = [&] {
+		const auto pair = inspect(&scene, link);
+		const auto expected = solve(link, Endpoint::Frame, pair[1].pose);
+		return expected && samePose(pair[0].pose, *expected, 1.0);
+	};
+	const auto drag = [&](Vec2 start, QPointF shift) {
+		const auto point = topLeft + QPointF(start.x * scale, start.y * scale);
+		send(QEvent::MouseButtonPress, point, Qt::LeftButton, Qt::LeftButton);
+		send(QEvent::MouseMove, point + shift / 2, Qt::NoButton, Qt::LeftButton);
+		settle();
+		send(QEvent::MouseMove, point + shift, Qt::NoButton, Qt::LeftButton);
+		send(QEvent::MouseButtonRelease, point + shift, Qt::LeftButton, Qt::NoButton);
+		require(wait(aligned), "preview gesture aligned the rendered pair");
+	};
+
+	const auto before = inspect(&scene, link)[0].pose;
+	drag(before.origin + Vec2{before.width / 2, before.height / 2}, {30, 17});
+	const auto moved = inspect(&scene, link)[0].pose;
+	require(!samePose(before, moved) && std::abs(before.width - moved.width) < .1,
+		"native preview drag moved the original content");
+	drag(corners(moved)[3], {26, 15});
+	const auto resized = inspect(&scene, link)[0].pose;
+	require(std::abs(moved.width - resized.width) > 3, "native preview resize handle resized content");
+	obs_sceneitem_set_locked(frame, false);
+	obs_sceneitem_select(frame, true);
+	settle();
+	const auto bothBefore = inspect(&scene, link);
+	const auto &contentBox = bothBefore[0].pose;
+	drag(contentBox.origin + Vec2{contentBox.width / 2, contentBox.height / 2}, {21, 19});
+	const auto bothAfter = inspect(&scene, link);
+	const auto deltaA = bothAfter[0].pose.origin - bothBefore[0].pose.origin;
+	const auto deltaB = bothAfter[1].pose.origin - bothBefore[1].pose.origin;
+	require(std::hypot(deltaA.x, deltaA.y) > 10 && std::hypot(deltaA.x - deltaB.x, deltaA.y - deltaB.y) < .5,
+		"native multi-selection moved both endpoints together");
+	auto *undo = find<QAction>(window, "actionMainUndo");
+	auto *redo = find<QAction>(window, "actionMainRedo");
+	require(undo->isEnabled(), "native drag created an undo action");
+	undo->trigger();
+	require(wait(aligned), "link converges after native undo");
+	require(redo->isEnabled(), "native undo enabled redo");
+	redo->trigger();
+	require(wait(aligned), "link converges after native redo");
+	obs_sceneitem_select(frame, false);
+	obs_sceneitem_select(content, false);
+	report("Native preview drag, resize, multi-selection and undo/redo convergence passed");
+}
+
+void recordFixture(const SceneEntry &scene, const LinkConfig &link, obs_sceneitem_t *content)
+{
+	const auto directory = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_RECORD");
+	if (directory.isEmpty())
+		return;
+	auto *profile = obs_frontend_get_profile_config();
+	config_set_string(profile, "Output", "Mode", "Simple");
+	config_set_string(profile, "SimpleOutput", "FilePath", directory.toUtf8().constData());
+	config_set_string(profile, "SimpleOutput", "RecQuality", "Small");
+	config_set_string(profile, "SimpleOutput", "RecEncoder", "x264");
+	config_set_string(profile, "SimpleOutput", "RecFormat2", "mkv");
+	for (uint32_t channel = 1; channel <= 5; ++channel)
+		obs_set_output_source(channel, nullptr);
+
+	obs_frontend_recording_start();
+	require(wait(obs_frontend_recording_active, 4000), "synthetic local recording started");
+	for (int i = 0; i < 7; ++i) {
+		transform(content, 430.f + i * 24.f, 350, .28f + i * .008f, .31f, -10.f + i * 3.f,
+			  OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		require(wait([&] {
+				const auto pair = inspect(&scene, link);
+				const auto expected = solve(link, Endpoint::Frame, pair[1].pose);
+				return expected && samePose(pair[0].pose, *expected, 1.0);
+			}),
+			"linked geometry stays aligned while recording");
+		settle(180);
+	}
+	obs_frontend_recording_stop();
+	require(wait([] { return !obs_frontend_recording_active(); }, 5000), "synthetic local recording stopped");
+	const auto file = [] {
+		auto *path = obs_frontend_get_last_recording();
+		const auto saved = QString::fromUtf8(path);
+		bfree(path);
+		return saved;
+	}();
+	require(!file.isEmpty() && QFileInfo(file).size() > 20000, "synthetic local recording written");
+	report("Local synthetic recording verified: " + file);
+}
+
+void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
+{
+	const auto runId = QString::number(QDateTime::currentMSecsSinceEpoch());
+	const auto collectionName = ("Source Link QA " + runId).toUtf8();
+	require(obs_frontend_add_scene_collection(collectionName.constData()), "fresh test collection created");
+	settle();
+	storageTests();
+	report("Storage round-trip, malformed and opaque tests passed");
+	auto scenes = frontendScenes();
+	const auto selected = editedScene();
+	const auto at = std::ranges::find(scenes, selected, &SceneEntry::uuid);
+	require(at != scenes.end(), "current scene resolves");
+	auto *scene = obs_scene_from_source(at->source.get());
+	auto *content = image(scene, "Probe Content", "content-1920x1080.png");
+	auto *frame = image(scene, "Probe Frame", "frame-1000x600.png");
+	auto link = config(*at, content, frame);
+	transform(frame, 370, 300, .6f, .65f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	nativeGeometry(*at, link, content);
+	settle();
+
+	const auto base = inspect(&*at, link);
+	const auto desired = solve(link, Endpoint::Frame, base[1].pose).value();
+	require(apply(&*at, link, base, {Endpoint::Content, desired}).result == ApplyResult::Applied,
+		"prepare capture");
+	settle();
+	auto *table = find<QTreeWidget>(panel, "sourceLinkTable");
+	addLink(panel, "Probe Content", "Probe Frame", true);
+	require(table->topLevelItemCount() == 1, "capture link created in native dock");
+	require(samePose(base[1].pose, inspect(&*at, link)[1].pose, .01), "capture does not disturb aligned frame");
+	if (qEnvironmentVariableIntValue("OBS_SOURCE_LINK_PROBE_PREVIEW") == 1)
+		previewGestures(window, *at, link, content, frame);
+	drive(*at, link, Endpoint::Content, content, 0);
+	obs_sceneitem_set_locked(frame, true);
+	const auto driverBefore = inspect(&*at, link)[0].pose;
+	drive(*at, link, Endpoint::Content, content, 1);
+	require(obs_sceneitem_locked(frame), "native follower lock preserved");
+	obs_sceneitem_set_locked(frame, false);
+	require(!samePose(driverBefore, inspect(&*at, link)[0].pose), "locked follower case exercised");
+
+	const auto recorded = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_RENDER");
+	if (!recorded.isEmpty()) {
+		transform(content, 600, 408, .33f, .35f, -12, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		require(wait([&] {
+				const auto pair = inspect(&*at, link);
+				const auto expected = solve(link, Endpoint::Frame, pair[1].pose);
+				return expected && samePose(pair[0].pose, *expected, 1.0);
+			}),
+			"render fixture aligned");
+		const auto directory = QFileInfo(recorded).absolutePath().toUtf8();
+		config_set_string(obs_frontend_get_profile_config(), "SimpleOutput", "FilePath", directory.constData());
+		obs_frontend_take_source_screenshot(at->source.get());
+		QImage rendered;
+		require(wait(
+				[&] {
+					auto *last = obs_frontend_get_last_screenshot();
+					if (last) {
+						rendered.load(QString::fromUtf8(last));
+						bfree(last);
+					}
+					return !rendered.isNull();
+				},
+				2500),
+			"OBS rendered screenshot received");
+		require(rendered.save(recorded), "rendered scene captured");
+		report(QString("Rendered preview fixture %1 × %2").arg(rendered.width()).arg(rendered.height()));
+	}
+
+	recordFixture(*at, link, content);
+	auto *dialog = editor(panel, "editLink");
+	find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(1);
+	applyEditor(dialog);
+	drive(*at, link, Endpoint::Frame, frame, 2);
+
+	auto *source = obs_sceneitem_get_source(content);
+	const auto changeImage = [&](const auto *filename, uint32_t size) {
+		DataRef settings{obs_source_get_settings(source)};
+		const auto path = (qEnvironmentVariable("OBS_SOURCE_LINK_FIXTURES") + "/" + filename).toUtf8();
+		obs_data_set_string(settings.get(), "file", path.constData());
+		obs_source_update(source, settings.get());
+		require(wait([&] {
+				const auto pair = inspect(&*at, link);
+				const auto expected = solve(link, Endpoint::Frame, pair[1].pose);
+				return pair[0].width == size && expected && samePose(pair[0].pose, *expected, 1.0);
+			}),
+			"follower kept aligned during source resolution change");
+	};
+	changeImage("solid-640x480.png", 640);
+	changeImage("content-1920x1080.png", 1920);
+
+	table->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Paused"; }), "per-link pause");
+	const auto paused = inspect(&*at, link);
+	transform(frame, 280, 220, .45f, .42f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	settle(275);
+	require(samePose(inspect(&*at, link)[0].pose, paused[0].pose, .01), "pause prevents writes");
+	table->topLevelItem(0)->setCheckState(0, Qt::Checked);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Active"; }), "per-link resume");
+	dialog = editor(panel, "editLink");
+	find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(2);
+	applyEditor(dialog);
+	for (int n = 0; n < 4; ++n)
+		drive(*at, link, n % 2 ? Endpoint::Frame : Endpoint::Content, n % 2 ? frame : content, n + 3);
+
+	obs_transform_info bounded{};
+	obs_sceneitem_get_info2(frame, &bounded);
+	const auto normal = bounded;
+	bounded.bounds_type = OBS_BOUNDS_STRETCH;
+	bounded.bounds = {460, 350};
+	obs_sceneitem_set_info2(frame, &bounded);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Unsupported transform"; }), "bounds suspension");
+	obs_sceneitem_set_info2(frame, &normal);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Active"; }), "bounds recovery");
+	auto flipped = normal;
+	flipped.scale.x = -normal.scale.x;
+	obs_sceneitem_set_info2(frame, &flipped);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Unsupported transform"; }), "flip suspension");
+	obs_sceneitem_set_info2(frame, &normal);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Active"; }), "flip recovery");
+	const obs_sceneitem_crop frameCrop{10, 0, 0, 0};
+	const obs_sceneitem_crop clearCrop{};
+	obs_sceneitem_set_crop(frame, &frameCrop);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Unsupported transform"; }),
+		"frame crop suspension");
+	obs_sceneitem_set_crop(frame, &clearCrop);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Active"; }), "frame crop recovery");
+
+	dialog = editor(panel, "editLink");
+	find<QComboBox>(dialog, "linkGeometry")->setCurrentIndex(1);
+	find<QDoubleSpinBox>(dialog, "Editor.Left")->setValue(10);
+	find<QDoubleSpinBox>(dialog, "Editor.Top")->setValue(20);
+	find<QDoubleSpinBox>(dialog, "Editor.Right")->setValue(30);
+	find<QDoubleSpinBox>(dialog, "Editor.Bottom")->setValue(40);
+	applyEditor(dialog);
+	link.mode = Mode::FixedMargins;
+	link.margins = {10, 20, 30, 40};
+	drive(*at, link, Endpoint::Frame, frame, 9);
+
+	obs_source_set_name(obs_sceneitem_get_source(content), "Probe Renamed Content");
+	require(wait([&] { return table->topLevelItem(0)->text(1) == "Probe Renamed Content"; }),
+		"rename refreshes UI");
+	dock->resize(474, 330);
+	dock->show();
+	settle();
+	const auto screenshot = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_SCREENSHOT");
+	if (!screenshot.isEmpty())
+		require(dock->grab().save(screenshot), "dock screenshot saved");
+	report("Dock create/capture/edit, all directions, fixed margins, lock, bounds recovery and rename passed");
+
+	std::unique_ptr<obs_scene_t, decltype(&obs_scene_release)> secondary{obs_scene_create("Probe Secondary Scene"),
+									     obs_scene_release};
+	require(secondary != nullptr, "second scene created");
+	auto *program = obs_scene_get_source(secondary.get());
+	auto *group = obs_scene_add_group(scene, "Probe Group");
+	auto *nested = obs_scene_add(scene, program);
+	require(group && nested, "group and nested scene fixture placed");
+	settle();
+	auto *selection = editor(panel, "editLink");
+	auto *choices = find<QComboBox>(selection, "contentEndpoint");
+	for (int i = 0; i < choices->count(); ++i)
+		require(!choices->itemText(i).startsWith("Probe Group") &&
+				!choices->itemText(i).startsWith("Probe Secondary Scene"),
+			"group and nested items excluded");
+	selection->reject();
+	obs_sceneitem_remove(nested);
+	obs_sceneitem_remove(group);
+
+	obs_frontend_set_current_scene(program);
+	require(wait([&] { return editedScene() == obs_source_get_uuid(program); }), "secondary scene displayed");
+	require(table->topLevelItemCount() == 0, "dock filters links for edited scene");
+	drive(*at, link, Endpoint::Frame, frame, 11);
+
+	obs_frontend_set_preview_program_mode(true);
+	require(wait([] { return obs_frontend_preview_program_mode_active(); }), "Studio Mode enabled");
+	obs_frontend_set_current_preview_scene(at->source.get());
+	require(wait([&] { return editedScene() == at->uuid && table->topLevelItemCount() == 1; }),
+		"dock follows Studio Mode preview");
+	SourceRef programCheck{obs_frontend_get_current_scene()};
+	require(programCheck.get() == program, "program unaffected by preview selection");
+	programCheck.reset();
+	obs_frontend_set_preview_program_mode(false);
+	settle();
+	obs_frontend_set_current_scene(at->source.get());
+	settle();
+	secondary.reset();
+	report("Inactive link, group and nested exclusions, and different preview/program scenes passed");
+
+	auto *otherPlacement = obs_scene_add(scene, obs_sceneitem_get_source(content));
+	require(otherPlacement != nullptr, "repeated-source placement added");
+	const auto oldMove = inspect(&*at, config(*at, otherPlacement, frame))[0].pose;
+	drive(*at, link, Endpoint::Frame, frame, 12);
+	require(samePose(oldMove, inspect(&*at, config(*at, otherPlacement, frame))[0].pose, .01),
+		"same-source placement left unchanged");
+
+	obs_sceneitem_remove(content);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Missing endpoint"; }),
+		"removal invalidates item");
+	dialog = editor(panel, "editLink");
+	choose(find<QComboBox>(dialog, "contentEndpoint"), "Probe Renamed Content");
+	applyEditor(dialog);
+	require(wait([&] { return table->topLevelItem(0)->text(4) == "Active"; }), "explicit rebind");
+
+	obs_frontend_save();
+	// Release the probe's references before OBS clears the old collection.
+	scenes.clear();
+	char *collection = obs_frontend_get_current_scene_collection();
+	const std::string oldCollection(collection);
+	bfree(collection);
+	const auto emptyName = ("Source Link Empty " + runId).toUtf8();
+	require(obs_frontend_add_scene_collection(emptyName.constData()), "second collection created");
+	require(wait([&] { return table->topLevelItemCount() == 0; }), "second collection is isolated");
+	obs_frontend_set_current_scene_collection(oldCollection.c_str());
+	require(wait([&] { return table->topLevelItemCount() == 1; }), "old collection link restored");
+	report("Studio Mode, placement identity, deletion/rebind and collection isolation passed");
+}
+
+struct TransformCounter {
+	std::atomic<uint64_t> count{};
+	signal_handler_t *handler;
+	explicit TransformCounter(obs_source_t *scene) : handler(obs_source_get_signal_handler(scene))
+	{
+		signal_handler_connect(handler, "item_transform", received, this);
+	}
+	~TransformCounter() { signal_handler_disconnect(handler, "item_transform", received, this); }
+	static void received(void *opaque, calldata_t *) { ++static_cast<TransformCounter *>(opaque)->count; }
+};
+
+void runStress(QWidget *panel)
+{
+	const auto name = ("Source Link Stress " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
+	require(obs_frontend_add_scene_collection(name.constData()), "fresh stress collection created");
+	settle();
+	auto scenes = frontendScenes();
+	const auto current = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
+	require(current != scenes.end(), "stress scene resolves");
+	auto *scene = obs_scene_from_source(current->source.get());
+	std::vector<std::pair<LinkConfig, obs_sceneitem_t *>> pairs;
+	for (int i = 0; i < 20; ++i) {
+		const auto n = QString::number(i);
+		const auto a = "Content " + n;
+		const auto b = "Frame " + n;
+		auto *content = image(scene, a, "solid-640x480.png");
+		auto *frame = image(scene, b, "frame-1000x600.png");
+		const float x = static_cast<float>(i % 5) * 325 + 130;
+		const float y = static_cast<float>(i / 5) * 230 + 105;
+		transform(content, x, y, .35f, .30f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		transform(frame, x, y, .2f, .2f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		settle(5);
+		addLink(panel, a, b);
+		pairs.emplace_back(config(*current, content, frame), content);
+	}
+	require(find<QTreeWidget>(panel, "sourceLinkTable")->topLevelItemCount() == 20, "20 links installed");
+	const auto aligned = [&] {
+		return std::ranges::all_of(pairs, [&](const auto &entry) {
+			const auto pose = inspect(&*current, entry.first);
+			const auto expected = solve(entry.first, Endpoint::Frame, pose[1].pose);
+			return expected && samePose(pose[0].pose, *expected, 1.0);
+		});
+	};
+	require(wait(aligned), "initial stress alignment");
+	settle(250);
+	TransformCounter notifications(current->source.get());
+	settle(500);
+	require(notifications.count == 0, "no idle transform writes before stress");
+
+	auto *first = pairs.front().second;
+	vec2 burst{};
+	for (int i = 0; i < 1000; ++i) {
+		burst = {130.f + static_cast<float>(i % 20), 105.f};
+		obs_sceneitem_set_pos(first, &burst);
+	}
+	require(wait(aligned), "1,000 notifications coalesced to latest pose");
+	require(notifications.count == 1001, "burst generated exactly one follower write");
+
+	std::vector<qint64> latencies;
+	QElapsedTimer duration;
+	duration.start();
+	while (duration.elapsed() < 60'000) {
+		QElapsedTimer sample;
+		sample.start();
+		for (std::size_t i = 0; i < pairs.size(); ++i) {
+			const auto n = static_cast<float>(latencies.size() % 20);
+			const auto x = static_cast<float>(i % 5) * 325 + 130 + n;
+			const auto y = static_cast<float>(i / 5) * 230 + 105;
+			transform(pairs[i].second, x, y, .30f + n * .005f, .29f, n, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+		}
+		require(wait(aligned, 250), "stress batch settles without feedback");
+		latencies.push_back(sample.nsecsElapsed() / 1000);
+		settle(12);
+	}
+	auto observed = notifications.count.load();
+	settle(500);
+	require(notifications.count == observed, "no idle transform writes after stress");
+	std::ranges::sort(latencies);
+	report(QString("20 links, 60 s, %1 batches. Settle p95=%2 us, max=%3 us. Transform events=%4. Idle writes=0.")
+		       .arg(latencies.size())
+		       .arg(latencies[latencies.size() * 95 / 100])
+		       .arg(latencies.back())
+		       .arg(observed));
+}
+
+void verifyUninstalled(QMainWindow *window)
+{
+	require(!window->findChild<QDockWidget *>(dockName), "dock absent after uninstall");
+	auto scenes = frontendScenes();
+	const auto scene = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
+	require(scene != scenes.end(), "saved scene still present");
+	const auto items = sceneItems(*scene);
+	const auto camera = std::ranges::find(items, "Probe Renamed Content", &ItemEntry::label);
+	const auto frame = std::ranges::find(items, "Probe Frame", &ItemEntry::label);
+	require(camera != items.end() && frame != items.end(), "stock linked items still loaded after uninstall");
+	LinkConfig link;
+	link.items = {camera->key, frame->key};
+	link.mode = Mode::FixedMargins;
+	link.margins = {10, 20, 30, 40};
+	const auto pair = inspect(&*scene, link);
+	const auto expected = solve(link, Endpoint::Frame, pair[1].pose);
+	require(pair[0].status == Status::Active && pair[1].status == Status::Active && expected &&
+			samePose(pair[0].pose, *expected, 1.0),
+		"saved camera and frame retain their last transforms after uninstall");
+	report("Saved ordinary sources resolve and remain aligned with application files removed");
+}
+
+void run()
+{
+	const auto output = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_RESULTS");
+	QFile file(output);
+	if (!file.open(QIODevice::WriteOnly | QIODevice::Text))
+		return;
+	QTextStream stream(&file);
+	results = &stream;
+	auto *window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	try {
+		require(window != nullptr, "native OBS main window");
+		const auto mode = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE");
+		if (mode == "uninstalled") {
+			verifyUninstalled(window);
+			report("PASS");
+			window->close();
+			return;
+		}
+		auto *dock = find<QDockWidget>(window, dockName);
+		dock->show();
+		settle();
+		require(dock->isVisible(), "dock opened");
+		config_set_bool(obs_frontend_get_user_config(), "General", "WarnedAboutClosingDocks", true);
+		dock->close();
+		require(!dock->isVisible(), "dock closed");
+		dock->toggleViewAction()->trigger();
+		require(dock->isVisible(), "dock reopened from OBS action");
+		auto *panel = dock->widget();
+		if (mode == "full")
+			runFull(window, dock, panel);
+		if (mode == "stress")
+			runStress(panel);
+		if (mode == "restore") {
+			auto *table = find<QTreeWidget>(panel, "sourceLinkTable");
+			require(table->topLevelItemCount() == 1 && table->topLevelItem(0)->text(4) == "Active",
+				"link resolves on native process restart");
+			report("Restart persisted and activated the rebound link");
+		}
+		report("PASS");
+	} catch (const std::exception &error) {
+		report(QString("FAIL: %1").arg(error.what()));
+	}
+	window->close();
+}
+
+void onEvent(obs_frontend_event event, void *)
+{
+	if (event == OBS_FRONTEND_EVENT_FINISHED_LOADING)
+		QTimer::singleShot(250, run);
+	if (event == OBS_FRONTEND_EVENT_EXIT)
+		obs_frontend_remove_event_callback(onEvent, nullptr);
+}
+
+} // namespace
+
+bool obs_module_load()
+{
+	if (!qEnvironmentVariableIsEmpty("OBS_SOURCE_LINK_PROBE") &&
+	    !qEnvironmentVariableIsEmpty("OBS_SOURCE_LINK_PROBE_RESULTS"))
+		obs_frontend_add_event_callback(onEvent, nullptr);
+	return true;
+}

@@ -1,0 +1,25 @@
+name: Core tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04, macos-15]
+        config: [Debug, RelWithDebInfo]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure without OBS or Qt
+        run: >
+          cmake -S . -B build-core
+          -DSOURCE_LINK_BUILD_PLUGIN=OFF -DBUILD_TESTING=ON
+          -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+      - name: Build
+        run: cmake --build build-core --config ${{ matrix.config }}
+      - name: Test
+        run: ctest --test-dir build-core -C ${{ matrix.config }} --output-on-failure

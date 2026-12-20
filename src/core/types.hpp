@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include <array>
+#include <compare>
+#include <cstdint>
+#include <string>
+
+namespace sl {
+
+struct Vec2 {
+	double x{}, y{};
+};
+
+struct Pose {
+	Vec2 origin{}, xAxis{1, 0}, yAxis{0, 1};
+	double width{}, height{};
+};
+
+struct Insets {
+	double left{}, top{}, right{}, bottom{};
+};
+
+enum class Endpoint { Content, Frame };
+enum class Direction { ContentToFrame, FrameToContent, Bidirectional };
+enum class Mode { Aperture, FixedMargins };
+enum class Status { Active, Paused, Waiting, Missing, Unsupported, Conflict, Failed, Loading };
+
+constexpr std::size_t index(Endpoint endpoint)
+{
+	return static_cast<std::size_t>(endpoint);
+}
+
+constexpr Endpoint other(Endpoint endpoint)
+{
+	return endpoint == Endpoint::Content ? Endpoint::Frame : Endpoint::Content;
+}
+
+struct Placement {
+	std::string sceneUuid;
+	int64_t itemId{};
+	auto operator<=>(const Placement &) const = default;
+};
+
+struct ItemKey {
+	Placement placement;
+	std::string sourceUuid;
+	bool operator==(const ItemKey &) const = default;
+};
+
+struct LinkConfig {
+	std::string id;
+	std::array<ItemKey, 2> items;
+	Direction direction{Direction::ContentToFrame};
+	Mode mode{Mode::Aperture};
+	Insets aperture{}, margins{};
+	bool enabled{true};
+	Endpoint initialDriver{Endpoint::Content};
+	std::array<bool, 2> removed{};
+};
+
+struct Snapshot {
+	Status status{Status::Missing};
+	Pose pose{};
+	Vec2 position{}, scale{};
+	double angle{};
+	uint32_t alignment{}, width{}, height{};
+	std::array<int, 4> crop{};
+	bool matrixCurrent{};
+};
+
+using Snapshots = std::array<Snapshot, 2>;
+
+} // namespace sl

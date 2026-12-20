@@ -24,3 +24,9 @@
 
 # Exclude CMake build number cache
 /cmake/.CMakeBuildNumber
+
+!/tests
+!/docs
+!/AGENTS.md
+!/IMPLEMENTATION_PLAN.md
+!/CHANGELOG.md

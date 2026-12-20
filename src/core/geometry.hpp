@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#pragma once
+
+#include "types.hpp"
+#include <optional>
+
+namespace sl {
+
+inline constexpr double canvasLimit = 1e6;
+inline constexpr double cornerTolerance = 0.42;
+inline constexpr double minimumExtent = 1e-6;
+
+Vec2 operator+(Vec2 a, Vec2 b);
+Vec2 operator-(Vec2 a, Vec2 b);
+Vec2 operator*(Vec2 vector, double scalar);
+bool validPose(const Pose &pose);
+bool validInsets(Insets insets, Mode mode);
+bool apertureFitsSource(Insets insets, uint32_t width, uint32_t height);
+bool samePose(const Pose &a, const Pose &b, double tolerance = cornerTolerance);
+std::array<Vec2, 4> corners(const Pose &pose);
+std::optional<Pose> boxPose(const std::array<Vec2, 4> &points);
+std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose);
+std::optional<Insets> capture(const Pose &content, const Pose &frame);
+std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop);
+
+enum class Align { Start, Center, End };
+Vec2 anchor(double width, double height, Align horizontal, Align vertical);
+
+} // namespace sl
