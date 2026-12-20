@@ -16,6 +16,16 @@ struct Write {
 	Pose desired;
 };
 
+struct VisibilityWrite {
+	Endpoint follower;
+	bool visible{};
+};
+
+struct VisibilityRuntime {
+	std::optional<std::array<bool, 2>> last;
+	std::optional<VisibilityWrite> pending;
+};
+
 struct PendingWrite {
 	Write write;
 	Snapshots before;
@@ -27,6 +37,7 @@ struct PendingWrite {
 struct Runtime {
 	std::optional<Snapshots> last;
 	std::optional<PendingWrite> pending;
+	VisibilityRuntime visibility;
 	std::optional<Endpoint> forced;
 	std::optional<Endpoint> authority;
 	Status status{Status::Loading};
@@ -41,5 +52,8 @@ bool sameInput(const Snapshot &a, const Snapshot &b);
 Status usable(const LinkConfig &config, const Snapshots &current);
 std::optional<Write> reconcile(const LinkConfig &config, Runtime &state, const Snapshots &current,
 			       const std::array<Observation, 2> &events, int64_t now);
+std::optional<VisibilityWrite> reconcileVisibility(const LinkConfig &config, VisibilityRuntime &state,
+						   const Snapshots &current, const std::array<Observation, 2> &events,
+						   std::optional<Endpoint> forced = {});
 
 } // namespace sl

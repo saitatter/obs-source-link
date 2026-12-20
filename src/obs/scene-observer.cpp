@@ -18,6 +18,7 @@ struct SceneObserver::Watch {
 		  notifications(obs_source_get_signal_handler(source.get()))
 	{
 		signal_handler_connect(notifications, "item_transform", transformed, this);
+		signal_handler_connect(notifications, "item_visible", visibilityChanged, this);
 		signal_handler_connect(notifications, "item_remove", removed, this);
 		signal_handler_connect(notifications, "item_add", added, this);
 	}
@@ -25,6 +26,7 @@ struct SceneObserver::Watch {
 	~Watch()
 	{
 		signal_handler_disconnect(notifications, "item_transform", transformed, this);
+		signal_handler_disconnect(notifications, "item_visible", visibilityChanged, this);
 		signal_handler_disconnect(notifications, "item_remove", removed, this);
 		signal_handler_disconnect(notifications, "item_add", added, this);
 	}
@@ -85,7 +87,7 @@ void SceneObserver::watch(const std::vector<SceneEntry> &scenes, const std::set<
 			watches_.emplace(scene.uuid, std::make_unique<Watch>(*this, scene));
 }
 
-void SceneObserver::submit(const Watch *watch, obs_sceneitem_t *item, bool removed, bool topology)
+void SceneObserver::submit(const Watch *watch, obs_sceneitem_t *item, SignalKind kind, bool topology)
 {
 	std::lock_guard lock(mutex_);
 	if (!accepting_)
@@ -94,9 +96,12 @@ void SceneObserver::submit(const Watch *watch, obs_sceneitem_t *item, bool remov
 		const Placement key{watch->scene, obs_sceneitem_get_id(item)};
 		if (endpoints_.contains(key)) {
 			auto &event = batch_.items[key];
-			if (removed)
+			if (kind == SignalKind::Removed)
 				event.removed = true;
-			else
+			else if (kind == SignalKind::Visibility)
+				event.visibility = {++sequence_,
+						    QThread::currentThread() == uiThread_ && writingVisibility_ == key};
+			else if (kind == SignalKind::Transform)
 				event.transform = {++sequence_,
 						   QThread::currentThread() == uiThread_ && writing_ == key};
 			++batch_.notifications;
@@ -135,27 +140,44 @@ WriteResult SceneObserver::write(const SceneEntry *entry, const LinkConfig &conf
 	return result;
 }
 
+bool SceneObserver::writeVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write)
+{
+	writingVisibility_ = config.items[index(write.follower)].placement;
+	const auto result = applyVisibility(entry, config, write);
+	writingVisibility_.reset();
+	return result;
+}
+
 void SceneObserver::transformed(void *opaque, calldata_t *params)
 {
 	auto *watch = static_cast<Watch *>(opaque);
-	watch->owner.submit(watch, static_cast<obs_sceneitem_t *>(calldata_ptr(params, "item")), false, false);
+	watch->owner.submit(watch, static_cast<obs_sceneitem_t *>(calldata_ptr(params, "item")), SignalKind::Transform,
+			    false);
+}
+
+void SceneObserver::visibilityChanged(void *opaque, calldata_t *params)
+{
+	auto *watch = static_cast<Watch *>(opaque);
+	watch->owner.submit(watch, static_cast<obs_sceneitem_t *>(calldata_ptr(params, "item")), SignalKind::Visibility,
+			    false);
 }
 
 void SceneObserver::removed(void *opaque, calldata_t *params)
 {
 	auto *watch = static_cast<Watch *>(opaque);
-	watch->owner.submit(watch, static_cast<obs_sceneitem_t *>(calldata_ptr(params, "item")), true, true);
+	watch->owner.submit(watch, static_cast<obs_sceneitem_t *>(calldata_ptr(params, "item")), SignalKind::Removed,
+			    true);
 }
 
 void SceneObserver::added(void *opaque, calldata_t *)
 {
 	auto *watch = static_cast<Watch *>(opaque);
-	watch->owner.submit(watch, nullptr, false, true);
+	watch->owner.submit(watch, nullptr, SignalKind::Topology, true);
 }
 
 void SceneObserver::renamed(void *opaque, calldata_t *)
 {
-	static_cast<SceneObserver *>(opaque)->submit(nullptr, nullptr, false, true);
+	static_cast<SceneObserver *>(opaque)->submit(nullptr, nullptr, SignalKind::Topology, true);
 }
 
 } // namespace sl

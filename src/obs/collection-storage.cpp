@@ -116,6 +116,11 @@ bool readRecord(obs_data_t *record, LinkConfig &link)
 {
 	link.id = obs_data_get_string(record, "id");
 	link.enabled = obs_data_get_bool(record, "enabled");
+	if (obs_data_has_user_value(record, "syncVisibility")) {
+		if (type(record, "syncVisibility") != OBS_DATA_BOOLEAN)
+			return false;
+		link.syncVisibility = obs_data_get_bool(record, "syncVisibility");
+	}
 	return uuid(link.id) && type(record, "enabled") == OBS_DATA_BOOLEAN &&
 	       readItem(record, "content", link.items[0], link.removed[0]) &&
 	       readItem(record, "frame", link.items[1], link.removed[1]) &&
@@ -130,6 +135,8 @@ DataRef writeRecord(const LinkConfig &link)
 	DataRef record{obs_data_create()};
 	obs_data_set_string(record.get(), "id", link.id.c_str());
 	obs_data_set_bool(record.get(), "enabled", link.enabled);
+	if (link.syncVisibility)
+		obs_data_set_bool(record.get(), "syncVisibility", true);
 	obs_data_set_string(record.get(), "direction", directions[static_cast<std::size_t>(link.direction)]);
 	obs_data_set_string(record.get(), "geometryMode", modes[static_cast<std::size_t>(link.mode)]);
 	obs_data_set_string(record.get(), "initialDriver", drivers[index(link.initialDriver)]);

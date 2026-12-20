@@ -65,6 +65,7 @@ Snapshot snapshot(obs_sceneitem_t *item, Endpoint endpoint)
 	Snapshot result;
 	if (!item)
 		return result;
+	result.visible = obs_sceneitem_visible(item);
 	result.status = Status::Unsupported;
 	if (!visualItem(item))
 		return result;
@@ -278,6 +279,58 @@ WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snaps
 	if (auto *scene = parentScene(entry, config))
 		obs_scene_atomic_update(scene, accessScene, &access);
 	return access.applied;
+}
+
+bool applyVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write)
+{
+	struct VisibilityAccess {
+		const LinkConfig &config;
+		VisibilityWrite write;
+		bool applied{};
+	} access{config, write, false};
+	if (auto *scene = parentScene(entry, config)) {
+		obs_scene_atomic_update(
+			scene,
+			[](void *opaque, obs_scene_t *s) {
+				auto &a = *static_cast<VisibilityAccess *>(opaque);
+				if (auto *item = resolve(s, a.config, index(a.write.follower))) {
+					obs_sceneitem_set_visible(item, a.write.visible);
+					a.applied = true;
+				}
+			},
+			&access);
+	}
+	return access.applied;
+}
+
+std::string itemImagePath(const SceneEntry *entry, const LinkConfig &config, Endpoint endpoint)
+{
+	struct PathAccess {
+		const LinkConfig &config;
+		std::size_t endpoint;
+		std::string path;
+	} access{config, index(endpoint), {}};
+	if (!entry || entry->uuid != config.items[access.endpoint].placement.sceneUuid ||
+	    obs_source_removed(entry->source.get()))
+		return {};
+	if (auto *scene = obs_scene_from_source(entry->source.get())) {
+		obs_scene_atomic_update(
+			scene,
+			[](void *opaque, obs_scene_t *s) {
+				auto &a = *static_cast<PathAccess *>(opaque);
+				auto *item = resolve(s, a.config, a.endpoint);
+				auto *source = item ? obs_sceneitem_get_source(item) : nullptr;
+				if (!source)
+					return;
+				if (auto *settings = obs_source_get_settings(source)) {
+					if (const auto *file = obs_data_get_string(settings, "file"); file && *file)
+						a.path = file;
+					obs_data_release(settings);
+				}
+			},
+			&access);
+	}
+	return access.path;
 }
 
 } // namespace sl

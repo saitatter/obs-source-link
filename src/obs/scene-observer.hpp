@@ -15,6 +15,7 @@ namespace sl {
 
 struct ItemEvents {
 	Observation transform{};
+	Observation visibility{};
 	bool removed{};
 };
 
@@ -37,11 +38,14 @@ public:
 	uint64_t generation() const { return generation_; }
 	WriteResult write(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
 			  const Write &write);
+	bool writeVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write);
 
 private:
 	struct Watch;
-	void submit(const Watch *watch, obs_sceneitem_t *item, bool removed, bool topology);
+	enum class SignalKind { Transform, Visibility, Removed, Topology };
+	void submit(const Watch *watch, obs_sceneitem_t *item, SignalKind kind, bool topology);
 	static void transformed(void *data, calldata_t *params);
+	static void visibilityChanged(void *data, calldata_t *params);
 	static void removed(void *data, calldata_t *params);
 	static void added(void *data, calldata_t *);
 	static void renamed(void *data, calldata_t *);
@@ -54,7 +58,7 @@ private:
 	EventBatch batch_;
 	std::set<Placement> endpoints_;
 	std::map<std::string, std::unique_ptr<Watch>> watches_;
-	std::optional<Placement> writing_;
+	std::optional<Placement> writing_, writingVisibility_;
 	bool scheduled_{}, accepting_{};
 };
 

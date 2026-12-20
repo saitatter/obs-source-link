@@ -4,11 +4,16 @@
 #include "obs/frontend-controller.hpp"
 #include "text.hpp"
 
+#include <algorithm>
+#include <vector>
+
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -90,8 +95,11 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	auto *actions = new QHBoxLayout;
 	capture_ = new QPushButton(label("Editor.Capture"));
 	capture_->setObjectName("captureAperture");
+	detect_ = new QPushButton(label("Editor.Detect"));
+	detect_->setObjectName("detectAperture");
 	auto *reset = new QPushButton(label("Editor.Reset"));
 	actions->addWidget(capture_);
+	actions->addWidget(detect_);
 	actions->addWidget(reset);
 	layout->addLayout(actions);
 
@@ -100,6 +108,11 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	driver_->addItems({label("Editor.Content"), label("Editor.Frame")});
 	driver_->setCurrentIndex(static_cast<int>(config_.initialDriver));
 	form->addRow(label("Editor.Driver"), driver_);
+
+	syncVisibility_ = new QCheckBox(label("Editor.SyncVisibility"));
+	syncVisibility_->setObjectName("syncVisibility");
+	syncVisibility_->setChecked(config_.syncVisibility);
+	form->addRow(QString{}, syncVisibility_);
 
 	computed_ = new QLabel;
 	computed_->setWordWrap(true);
@@ -119,6 +132,7 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
 	connect(apply_, &QPushButton::clicked, this, [this] { submit(); });
 	connect(capture_, &QPushButton::clicked, this, [this] { capturePlacement(); });
+	connect(detect_, &QPushButton::clicked, this, [this] { detectOpening(); });
 	connect(reset, &QPushButton::clicked, this, [this] {
 		(geometry_->currentIndex() ? config_.margins : config_.aperture) = {};
 		refreshFields();
@@ -167,6 +181,7 @@ LinkConfig LinkEditorDialog::draft() const
 	}
 	result.mode = static_cast<Mode>(geometry_->currentIndex());
 	result.direction = static_cast<Direction>(direction_->currentIndex());
+	result.syncVisibility = syncVisibility_->isChecked();
 	result.initialDriver = result.direction == Direction::Bidirectional
 				       ? static_cast<Endpoint>(driver_->currentIndex())
 				       : initialAuthority(result);
@@ -187,6 +202,7 @@ void LinkEditorDialog::refreshFields()
 	const bool fixed = current.mode == Mode::FixedMargins;
 	unitRow_->setVisible(!fixed);
 	capture_->setVisible(!fixed);
+	detect_->setVisible(!fixed);
 	const auto scale = units();
 	const auto insets = fixed ? current.margins : current.aperture;
 	for (std::size_t i = 0; i < insets_.size(); ++i) {
@@ -209,6 +225,7 @@ void LinkEditorDialog::updatePreview()
 	driver_->setEnabled(current.direction == Direction::Bidirectional);
 	const auto pair = controller_.snapshots(current);
 	capture_->setEnabled(pair[0].status == Status::Active && pair[1].status == Status::Active);
+	detect_->setEnabled(!controller_.frameImagePath(current).empty());
 	QString detail;
 	if (current.mode == Mode::FixedMargins)
 		detail = label("Preview.Margins");
@@ -233,6 +250,33 @@ void LinkEditorDialog::capturePlacement()
 	const auto insets = capture(pair[0].pose, pair[1].pose);
 	if (!insets || !apertureFitsSource(*insets, pair[1].width, pair[1].height)) {
 		preview_->setText(label("Error.Capture"));
+		return;
+	}
+	config_.aperture = *insets;
+	refreshFields();
+}
+
+void LinkEditorDialog::detectOpening()
+{
+	const auto path = controller_.frameImagePath(draft());
+	if (path.empty()) {
+		preview_->setText(label("Error.Detect"));
+		return;
+	}
+	const QImage loaded(QString::fromStdString(path));
+	if (loaded.isNull() || loaded.width() < 3 || loaded.height() < 3) {
+		preview_->setText(label("Error.Detect"));
+		return;
+	}
+	const QImage alpha = loaded.convertToFormat(QImage::Format_Alpha8);
+	std::vector<uint8_t> bytes(static_cast<std::size_t>(alpha.width()) * alpha.height());
+	for (int y = 0; y < alpha.height(); ++y)
+		std::copy_n(alpha.constScanLine(y), alpha.width(),
+			    bytes.data() + static_cast<std::size_t>(y) * alpha.width());
+	const auto insets = detectTransparentAperture(bytes.data(), static_cast<uint32_t>(alpha.width()),
+						      static_cast<uint32_t>(alpha.height()));
+	if (!insets) {
+		preview_->setText(label("Error.Detect"));
 		return;
 	}
 	config_.aperture = *insets;

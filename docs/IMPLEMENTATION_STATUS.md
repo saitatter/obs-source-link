@@ -13,6 +13,7 @@ OBS Source Link 0.1.0 is built for Windows x64. Work uses the upstream OBS plugi
 | M4 | Added bidirectional selection, durable write verification, retries, conflict suspension and the dimension watchdog. Fake-clock tests cover deferred echo, user input ahead of a delayed echo, repeated mismatch, size changes and missing/paused inputs. Native alternate edits, source size changes and unsupported bounds recovery passed. |
 | M5 | Added the dock, direction/authority selector, aperture capture, pixel entry, margins, geometry preview, pause, rename and versioned collection data. Native tests cover storage round trips, IDs above 2^53, malformed records, opaque future data, rebind, collection switches and a separate process restart. |
 | M6 | Built and extracted the local Windows x64 ZIP. Tested package install and uninstall on a separate portable copy. Exercised real preview drag and resize, rendered OBS scene screenshots and a local recording with synthetic sources. |
+| Post-0.1.0 | Added **Add from selection**, optional **Sync visibility** (`item_visible` + pure-core `reconcileVisibility`), opt-in **Detect opening** from transparent frame PNGs (`detectTransparentAperture`), dock column header padding/alignment, GNU AGPLv3 licensing, and manual-only CI builds. Verified with standalone `build-core` CTest, `windows-x64` MSVC build + CTest, and `clang-format --dry-run --Werror`. |
 
 ## Commands executed
 

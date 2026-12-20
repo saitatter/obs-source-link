@@ -256,11 +256,81 @@ void manager()
 	CHECK(manager.affected(link.items[0].placement).empty());
 }
 
+void apertureDetection()
+{
+	// 100x60 frame with outer transparent margin (2px) and interior hole at x=[10,89], y=[12,51]
+	constexpr uint32_t w = 100, h = 60;
+	std::vector<uint8_t> alpha(w * h, 255);
+	for (uint32_t y = 0; y < h; ++y)
+		for (uint32_t x = 0; x < w; ++x) {
+			const bool outer = x < 2 || x >= w - 2 || y < 2 || y >= h - 2;
+			const bool hole = x >= 10 && x < 90 && y >= 12 && y < 52;
+			const bool tinyDot = x == 5 && y == 5;
+			if (outer || hole || tinyDot)
+				alpha[y * w + x] = 0;
+		}
+	const auto detected = detectTransparentAperture(alpha.data(), w, h);
+	CHECK(detected.has_value());
+	CHECK(std::abs(detected->left - 0.10) < 1e-9);
+	CHECK(std::abs(detected->top - 0.20) < 1e-9);
+	CHECK(std::abs(detected->right - 0.10) < 1e-9);
+	CHECK(std::abs(detected->bottom - (8.0 / 60.0)) < 1e-9);
+
+	std::vector<uint8_t> opaque(w * h, 255);
+	CHECK(!detectTransparentAperture(opaque.data(), w, h).has_value());
+	std::vector<uint8_t> clear(w * h, 0);
+	CHECK(!detectTransparentAperture(clear.data(), w, h).has_value());
+}
+
+void visibilityPolicy()
+{
+	LinkConfig link;
+	link.direction = Direction::ContentToFrame;
+	link.syncVisibility = false;
+	VisibilityRuntime state;
+	Snapshots pair;
+	pair[0].status = Status::Active;
+	pair[1].status = Status::Active;
+	pair[0].visible = false;
+	pair[1].visible = true;
+	CHECK(!reconcileVisibility(link, state, pair, {}).has_value());
+
+	link.syncVisibility = true;
+	auto write = reconcileVisibility(link, state, pair, {});
+	CHECK(write && write->follower == Endpoint::Frame && !write->visible);
+	pair[1].visible = false;
+	CHECK(!reconcileVisibility(link, state, pair, {}).has_value());
+
+	// Follower manually toggled back on in one-way mode -> reconciles back to driver.
+	pair[1].visible = true;
+	write = reconcileVisibility(link, state, pair, {Observation{}, Observation{1, false}});
+	CHECK(write && write->follower == Endpoint::Frame && !write->visible);
+	pair[1].visible = false;
+	CHECK(!reconcileVisibility(link, state, pair, {Observation{}, Observation{2, true}}).has_value());
+
+	// Bidirectional visibility sync with echo suppression.
+	link.direction = Direction::Bidirectional;
+	state = {};
+	pair[0].visible = true;
+	pair[1].visible = true;
+	CHECK(!reconcileVisibility(link, state, pair, {}).has_value());
+	pair[1].visible = false;
+	write = reconcileVisibility(link, state, pair, {Observation{}, Observation{3, false}});
+	CHECK(write && write->follower == Endpoint::Content && !write->visible);
+	pair[0].visible = false;
+	CHECK(!reconcileVisibility(link, state, pair, {Observation{4, true}, Observation{}}).has_value());
+	pair[0].visible = true;
+	write = reconcileVisibility(link, state, pair, {Observation{5, false}, Observation{}});
+	CHECK(write && write->follower == Endpoint::Frame && write->visible);
+}
+
 } // namespace
 
 int main()
 {
 	geometry();
+	apertureDetection();
 	policy();
+	visibilityPolicy();
 	manager();
 }

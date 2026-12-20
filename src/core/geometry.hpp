@@ -21,6 +21,8 @@ std::array<Vec2, 4> corners(const Pose &pose);
 std::optional<Pose> boxPose(const std::array<Vec2, 4> &points);
 std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose);
 std::optional<Insets> capture(const Pose &content, const Pose &frame);
+std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t width, uint32_t height,
+						uint8_t threshold = 128);
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop);
 
 enum class Align { Start, Center, End };

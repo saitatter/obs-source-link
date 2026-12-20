@@ -5,6 +5,8 @@
 ### Features
 
 - Added **Add from selection** in the Source Links dock to pre-populate a link (and capture aperture insets when aligned) from two selected visual sources in the current scene.
+- Added an optional **Sync visibility** toggle in the link editor to propagate show/hide changes between linked items with independent echo suppression.
+- Added **Detect opening** in the link editor to compute aperture insets from the largest enclosed transparent opening of an image frame.
 
 ### Fixes
 

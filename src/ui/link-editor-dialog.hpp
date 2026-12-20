@@ -4,6 +4,7 @@
 #include "obs/scene-adapter.hpp"
 #include <QDialog>
 
+class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
@@ -23,6 +24,7 @@ private:
 	void refreshFields();
 	void updatePreview();
 	void capturePlacement();
+	void detectOpening();
 	void submit();
 	LinkConfig draft() const;
 	Vec2 units() const;
@@ -34,10 +36,11 @@ private:
 	std::array<std::vector<ItemKey>, 2> options_;
 	std::array<QComboBox *, 2> endpoints_;
 	QComboBox *direction_, *geometry_, *units_, *driver_;
+	QCheckBox *syncVisibility_;
 	std::array<QDoubleSpinBox *, 4> insets_;
 	QWidget *unitRow_;
 	QLabel *computed_, *preview_;
-	QPushButton *capture_, *apply_;
+	QPushButton *capture_, *detect_, *apply_;
 };
 
 } // namespace sl

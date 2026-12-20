@@ -153,4 +153,58 @@ std::optional<Write> reconcile(const LinkConfig &config, Runtime &state, const S
 	return write;
 }
 
+std::optional<VisibilityWrite> reconcileVisibility(const LinkConfig &config, VisibilityRuntime &state,
+						   const Snapshots &current, const std::array<Observation, 2> &events,
+						   std::optional<Endpoint> forced)
+{
+	if (!config.enabled || !config.syncVisibility || current[0].status == Status::Missing ||
+	    current[1].status == Status::Missing) {
+		state.pending.reset();
+		state.last.reset();
+		return {};
+	}
+
+	const std::array<bool, 2> nowVis{current[0].visible, current[1].visible};
+	auto prior = state.last;
+	state.last = nowVis;
+	if (state.pending) {
+		const auto follower = index(state.pending->follower);
+		if (nowVis[follower] == state.pending->visible) {
+			if (prior)
+				(*prior)[follower] = nowVis[follower];
+			state.pending.reset();
+		} else if (events[follower].synchronousWrite) {
+			return {};
+		} else {
+			state.pending.reset();
+		}
+	}
+
+	if (nowVis[0] == nowVis[1])
+		return {};
+
+	auto authority = initialAuthority(config);
+	if (config.direction == Direction::Bidirectional) {
+		if (forced) {
+			authority = *forced;
+		} else if (prior) {
+			const bool contentChanged = (*prior)[0] != nowVis[0];
+			const bool frameChanged = (*prior)[1] != nowVis[1];
+			if (frameChanged && (!contentChanged || events[1].sequence > events[0].sequence))
+				authority = Endpoint::Frame;
+			else if (contentChanged)
+				authority = Endpoint::Content;
+			else if (events[1].sequence > events[0].sequence)
+				authority = Endpoint::Frame;
+			else if (events[0].sequence > events[1].sequence)
+				authority = Endpoint::Content;
+		}
+	}
+
+	const auto follower = other(authority);
+	const VisibilityWrite write{follower, nowVis[index(authority)]};
+	state.pending = write;
+	return write;
+}
+
 } // namespace sl

@@ -38,5 +38,7 @@ std::vector<ItemEntry> sceneItems(const SceneEntry &entry);
 std::vector<ItemKey> selectedSceneItems(const SceneEntry &entry);
 Snapshots inspect(const SceneEntry *entry, const LinkConfig &config);
 WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline, const Write &write);
+bool applyVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write);
+std::string itemImagePath(const SceneEntry *entry, const LinkConfig &config, Endpoint endpoint);
 
 } // namespace sl

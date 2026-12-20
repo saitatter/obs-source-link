@@ -55,6 +55,7 @@ struct LinkConfig {
 	Mode mode{Mode::Aperture};
 	Insets aperture{}, margins{};
 	bool enabled{true};
+	bool syncVisibility{false};
 	Endpoint initialDriver{Endpoint::Content};
 	std::array<bool, 2> removed{};
 };
@@ -67,6 +68,7 @@ struct Snapshot {
 	uint32_t alignment{}, width{}, height{};
 	std::array<int, 4> crop{};
 	bool matrixCurrent{};
+	bool visible{true};
 };
 
 using Snapshots = std::array<Snapshot, 2>;

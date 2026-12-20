@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace sl {
 namespace {
@@ -153,6 +154,89 @@ std::optional<Insets> capture(const Pose &content, const Pose &frame)
 		if (*side < 0 && *side >= -1e-8)
 			*side = 0;
 	return validInsets(result, Mode::Aperture) ? std::optional{result} : std::nullopt;
+}
+
+std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t width, uint32_t height,
+						uint8_t threshold)
+{
+	if (!alpha || width < 3 || height < 3)
+		return {};
+	const auto count = static_cast<std::size_t>(width) * height;
+	// 0 = opaque, 1 = unvisited transparent, 2 = exterior or already visited transparent
+	std::vector<uint8_t> mask(count, 0);
+	for (std::size_t i = 0; i < count; ++i)
+		if (alpha[i] < threshold)
+			mask[i] = 1;
+
+	std::vector<std::size_t> queue;
+	auto enqueue = [&](uint32_t x, uint32_t y) {
+		const auto idx = static_cast<std::size_t>(y) * width + x;
+		if (mask[idx] == 1) {
+			mask[idx] = 2;
+			queue.push_back(idx);
+		}
+	};
+	auto drain = [&](auto &&visit) {
+		for (std::size_t head = 0; head < queue.size(); ++head) {
+			const auto idx = queue[head];
+			const auto x = static_cast<uint32_t>(idx % width);
+			const auto y = static_cast<uint32_t>(idx / width);
+			visit(x, y);
+			if (x > 0)
+				enqueue(x - 1, y);
+			if (x + 1 < width)
+				enqueue(x + 1, y);
+			if (y > 0)
+				enqueue(x, y - 1);
+			if (y + 1 < height)
+				enqueue(x, y + 1);
+		}
+		queue.clear();
+	};
+
+	for (uint32_t x = 0; x < width; ++x) {
+		enqueue(x, 0);
+		enqueue(x, height - 1);
+	}
+	for (uint32_t y = 1; y + 1 < height; ++y) {
+		enqueue(0, y);
+		enqueue(width - 1, y);
+	}
+	drain([](uint32_t, uint32_t) {});
+
+	std::size_t bestArea = 0;
+	uint32_t bestMinX = 0, bestMaxX = 0, bestMinY = 0, bestMaxY = 0;
+	for (uint32_t y = 1; y + 1 < height; ++y) {
+		for (uint32_t x = 1; x + 1 < width; ++x) {
+			if (mask[static_cast<std::size_t>(y) * width + x] != 1)
+				continue;
+			uint32_t minX = x, maxX = x, minY = y, maxY = y;
+			std::size_t area = 0;
+			enqueue(x, y);
+			drain([&](uint32_t px, uint32_t py) {
+				++area;
+				minX = std::min(minX, px);
+				maxX = std::max(maxX, px);
+				minY = std::min(minY, py);
+				maxY = std::max(maxY, py);
+			});
+			if (area > bestArea) {
+				bestArea = area;
+				bestMinX = minX;
+				bestMaxX = maxX;
+				bestMinY = minY;
+				bestMaxY = maxY;
+			}
+		}
+	}
+	if (bestArea == 0)
+		return {};
+
+	const Insets result{static_cast<double>(bestMinX) / width, static_cast<double>(bestMinY) / height,
+			    static_cast<double>(width - 1 - bestMaxX) / width,
+			    static_cast<double>(height - 1 - bestMaxY) / height};
+	return validInsets(result, Mode::Aperture) && apertureFitsSource(result, width, height) ? std::optional{result}
+												: std::nullopt;
 }
 
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop)

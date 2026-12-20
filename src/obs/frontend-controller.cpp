@@ -241,6 +241,11 @@ std::optional<LinkConfig> FrontendController::draftFromSelection() const
 	return config;
 }
 
+std::string FrontendController::frameImagePath(const LinkConfig &config) const
+{
+	return itemImagePath(scene(config.items[1].placement.sceneUuid), config, Endpoint::Frame);
+}
+
 Snapshots FrontendController::snapshots(const LinkConfig &config) const
 {
 	return inspect(scene(config.items[0].placement.sceneUuid), config);
@@ -293,12 +298,15 @@ void FrontendController::reconcileLinks(const EventBatch &batch, bool all)
 		auto &link = *links_.find(id);
 		const auto priorStatus = link.runtime.status;
 		std::array<Observation, 2> events{};
+		std::array<Observation, 2> visibilityEvents{};
 		for (std::size_t i = 0; i < events.size(); ++i) {
 			const auto at = batch.items.find(link.config.items[i].placement);
-			if (at != batch.items.end())
+			if (at != batch.items.end()) {
 				events[i] = at->second.transform;
+				visibilityEvents[i] = at->second.visibility;
+			}
 		}
-		process(link, events);
+		process(link, events, visibilityEvents);
 		changed |= priorStatus != link.runtime.status;
 	}
 	if (removedItem)
@@ -316,20 +324,25 @@ void FrontendController::reconcileLinks(const EventBatch &batch, bool all)
 	}
 }
 
-void FrontendController::process(Link &link, const std::array<Observation, 2> &events)
+void FrontendController::process(Link &link, const std::array<Observation, 2> &events,
+				 const std::array<Observation, 2> &visibilityEvents)
 {
 	if (paused_ || !link.config.enabled) {
 		link.runtime.status = Status::Paused;
+		link.runtime.visibility.pending.reset();
 		return;
 	}
 	const auto prior = link.runtime.status;
 	const auto *entry = scene(link.config.items[0].placement.sceneUuid);
 	const auto current = inspect(entry, link.config);
+	const auto forced = link.runtime.forced;
 	const auto confirmed = link.runtime.confirmedWrites;
 	QElapsedTimer solveClock;
 	if (diagnostics_)
 		solveClock.start();
 	const auto write = reconcile(link.config, link.runtime, current, events, clock_.elapsed());
+	const auto visWrite =
+		reconcileVisibility(link.config, link.runtime.visibility, current, visibilityEvents, forced);
 	if (diagnostics_) {
 		echoes_ += link.runtime.confirmedWrites - confirmed;
 		slowestSolveUs_ = std::max(slowestSolveUs_, solveClock.nsecsElapsed() / 1000);
@@ -350,6 +363,8 @@ void FrontendController::process(Link &link, const std::array<Observation, 2> &e
 				verification_.start();
 		}
 	}
+	if (visWrite && !observer_.writeVisibility(entry, link.config, *visWrite))
+		link.runtime.visibility.pending.reset();
 	if (prior != link.runtime.status &&
 	    (link.runtime.status == Status::Failed || link.runtime.status == Status::Conflict))
 		obs_log(LOG_WARNING, "Link %s suspended (%s)", link.config.id.c_str(),

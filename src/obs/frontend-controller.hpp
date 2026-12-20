@@ -30,6 +30,7 @@ public:
 	const LinkManager &links() const { return links_; }
 	std::vector<ItemEntry> items() const;
 	std::optional<LinkConfig> draftFromSelection() const;
+	std::string frameImagePath(const LinkConfig &config) const;
 	Snapshots snapshots(const LinkConfig &config) const;
 	uint64_t generation() const { return observer_.generation(); }
 
@@ -52,7 +53,8 @@ private:
 	void refreshDock();
 	void drain();
 	void reconcileLinks(const EventBatch &batch, bool all);
-	void process(Link &link, const std::array<Observation, 2> &events);
+	void process(Link &link, const std::array<Observation, 2> &events,
+		     const std::array<Observation, 2> &visibilityEvents = {});
 	void updateTimers();
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();

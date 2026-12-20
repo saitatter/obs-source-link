@@ -720,7 +720,14 @@ These commands are **proposed interfaces** to implement, not existing verified p
 
 ## 12. Post-MVP design (do not block v0.1)
 
-### v0.2 — Advanced linking
+### Implemented post-0.1.0 increments
+
+- **Add from selection** — Dock action that reads two selected visual scene items in the active scene, infers Content/Frame order (preferring enclosing geometry when aligned, otherwise OBS z-order), and pre-populates the link editor with captured aperture insets when valid.
+- **Optional visibility sync** (§12.5) — Per-link `Sync visibility` toggle persisted as an optional `syncVisibility` boolean in schema v1, using `item_visible` signals with independent expected-state echo suppression in `src/core` (`reconcileVisibility`).
+- **Transparent PNG aperture detection** (§12 v0.3) — Opt-in `Detect opening` action in the link editor for image-backed frames; runs a pure-core edge flood-fill and largest interior transparent hole solver (`detectTransparentAperture`) to populate normalized aperture insets.
+- **Dock header readability, AGPLv3 licensing, and manual-only CI** — Improved column header padding/alignment, relicensed original project code under GNU AGPLv3 (`AGPL-3.0-or-later`) while keeping upstream `obs-plugintemplate` notices, and disabled automatic GitHub Releases in `push.yaml`.
+
+### v0.2 — Advanced linking (remaining)
 
 1. **Bounds and aspect policies.** Adapter must distinguish editor box, rendered content, letterboxing and crop-to-bounds. Support bounded stretch first, then fit/cover with explicit semantics: Stretch fills the aperture exactly (possibly distortion); Fit preserves aspect ratio inside aperture and may leave empty area; Cover preserves aspect ratio while cropping overflow. Investigate mapping to OBS bounds modes and preserve preexisting settings unless user opts into a policy that changes them. Fit loses one degree of freedom; reverse bidirectional solving is not uniquely determined. Restrict ambiguous directions or use a stored reference aperture/aspect and explicit inverse policy, with tests. Do not claim exact bidirectional inverses for lossy constraints.
 2. **Relative transforms.** Capture initial offsets, size ratios and rotation delta. Provide independent masks (position, size, rotation, visibility). Define offsets in scene axes or driver-local axes explicitly. Use a separate `Relative` geometry mode so aperture invariants are not inadvertently broken. Source transform compositions can produce shear when nonuniform scale and differing rotation combine; detect and reject or use a stated representable approximation, never silently decompose shear into wrong values.
