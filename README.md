@@ -29,18 +29,33 @@ OBS Source Link is a native OBS Studio dock plugin that keeps two visual scene i
   </tr>
 </table>
 
-## Install on Windows x64
+## Install
+
+Download the package for your platform from [Releases](https://github.com/saitatter/obs-source-link/releases):
+
+### Windows x64 (Installer — recommended)
 
 1. Close OBS Studio.
-2. Download `obs-source-link-0.2.0-windows-x64.zip` from [Releases](https://github.com/saitatter/obs-source-link/releases).
-3. Extract the `obs-source-link` directory into `%ProgramData%\obs-studio\plugins` so the layout contains:
+2. Run `obs-source-link-0.2.0-windows-x64-Installer.exe`. It installs automatically to `%ProgramData%\obs-studio\plugins\obs-source-link` and registers a standard Windows uninstaller.
+3. Start OBS and open **Docks -> Source Links**.
+
+### Windows x64 (Portable ZIP)
+
+1. Close OBS Studio.
+2. Download `obs-source-link-0.2.0-windows-x64.zip`.
+3. For standard OBS, extract the `obs-source-link` directory into `%ProgramData%\obs-studio\plugins` so the layout contains:
    - `%ProgramData%\obs-studio\plugins\obs-source-link\bin\64bit\obs-source-link.dll`
    - `%ProgramData%\obs-studio\plugins\obs-source-link\data\locale\en-US.ini`
    - `%ProgramData%\obs-studio\plugins\obs-source-link\data\effects\nine-slice.effect`
 4. For portable OBS, copy `obs-source-link.dll` into `obs-plugins\64bit` at the portable OBS root and copy the package's `data` directory into `data\obs-plugins\obs-source-link`.
 5. Start OBS and open **Docks -> Source Links**.
 
-To upgrade, close OBS and replace the plugin files. To uninstall, close OBS and delete the plugin directory; OBS will keep rendering your sources at their last saved positions.
+### macOS and Ubuntu Linux
+
+- **macOS (Universal):** Run `obs-source-link-0.2.0-macos-universal.pkg` (built in CI; not yet runtime-tested on physical macOS hardware).
+- **Ubuntu 24.04 x86_64:** Install `obs-source-link-0.2.0-x86_64-linux-gnu.deb` with `sudo apt install ./obs-source-link-0.2.0-x86_64-linux-gnu.deb` (built in CI; not yet runtime-tested on physical Linux hardware).
+
+To upgrade, close OBS and run the new installer or replace the plugin files. To uninstall, use Windows Settings -> Installed Apps (for the installer) or close OBS and delete the plugin directory; OBS will keep rendering your sources at their last saved positions.
 
 Windows x64 builds were exercised in OBS Studio 31.1.1, 32.1.2 and 33.0.1. See [implementation status](docs/IMPLEMENTATION_STATUS.md) for executed checks and remaining coverage.
 
