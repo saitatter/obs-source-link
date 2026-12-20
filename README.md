@@ -54,4 +54,4 @@ cmake --build build-core --config Debug
 ctest --test-dir build-core -C Debug --output-on-failure
 ```
 
-See [native verification](docs/MANUAL_TESTS.md) for the disposable OBS probe and fixture instructions. The project retains the [OBS plugin template](https://github.com/obsproject/obs-plugintemplate) license and build infrastructure. See [LICENSE](LICENSE).
+See [native verification](docs/MANUAL_TESTS.md) for the disposable OBS probe and fixture instructions. OBS Source Link is licensed under GNU AGPLv3 ([LICENSE](LICENSE)), retaining the upstream [OBS plugin template](https://github.com/obsproject/obs-plugintemplate) GPL-2.0-or-later build infrastructure notices.

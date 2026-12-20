@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #include "core/geometry.hpp"
 #include "obs/collection-storage.hpp"
 #include "obs/scene-adapter.hpp"
@@ -413,7 +413,7 @@ void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
 				2500),
 			"OBS rendered screenshot received");
 		require(rendered.save(recorded), "rendered scene captured");
-		report(QString("Rendered preview fixture %1 × %2").arg(rendered.width()).arg(rendered.height()));
+		report(QString("Rendered preview fixture %1 Ã— %2").arg(rendered.width()).arg(rendered.height()));
 	}
 
 	recordFixture(*at, link, content);

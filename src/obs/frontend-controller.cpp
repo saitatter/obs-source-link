@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: AGPL-3.0-or-later
 #include "frontend-controller.hpp"
 #include "core/geometry.hpp"
 #include "ui/source-links-dock.hpp"
