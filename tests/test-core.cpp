@@ -282,6 +282,43 @@ void apertureDetection()
 	CHECK(!detectTransparentAperture(clear.data(), w, h).has_value());
 }
 
+void borderScaling()
+{
+	LinkConfig base;
+	base.aperture = {0.10, 0.20, 0.05, 0.10};
+	base.borderScale = 1.0;
+	const auto content = pose(200, 150, 850, 420);
+	const auto frame1x = solve(base, Endpoint::Content, content);
+	CHECK(frame1x.has_value());
+	// At 1x: left=100, right=50, top=120, bottom=60 -> frame is 1000x600 at (100, 30)
+	CHECK(std::abs(frame1x->width - 1000.0) < 1e-6);
+	CHECK(std::abs(frame1x->height - 600.0) < 1e-6);
+
+	auto thick = base;
+	thick.borderScale = 2.0;
+	const auto frame2x = solve(thick, Endpoint::Content, content);
+	CHECK(frame2x.has_value());
+	// At 2x: left=200, right=100, top=240, bottom=120 -> frame is 1150x780 at (0, -90)
+	CHECK(std::abs(frame2x->width - 1150.0) < 1e-6);
+	CHECK(std::abs(frame2x->height - 780.0) < 1e-6);
+	CHECK(std::abs(frame2x->origin.x - 0.0) < 1e-6);
+	CHECK(std::abs(frame2x->origin.y - (-90.0)) < 1e-6);
+	const auto back2x = solve(thick, Endpoint::Frame, *frame2x);
+	CHECK(back2x && samePose(*back2x, content, 1e-6));
+
+	auto thin = base;
+	thin.borderScale = 0.5;
+	const auto frameHalf = solve(thin, Endpoint::Content, content);
+	CHECK(frameHalf.has_value());
+	// At 0.5x: left=50, right=25, top=60, bottom=30 -> frame is 925x510 at (150, 90)
+	CHECK(std::abs(frameHalf->width - 925.0) < 1e-6);
+	CHECK(std::abs(frameHalf->height - 510.0) < 1e-6);
+	CHECK(std::abs(frameHalf->origin.x - 150.0) < 1e-6);
+	CHECK(std::abs(frameHalf->origin.y - 90.0) < 1e-6);
+
+	CHECK(!validBorderScale(0.0) && !validBorderScale(-1.0) && validBorderScale(1.0) && validBorderScale(2.5));
+}
+
 void visibilityPolicy()
 {
 	LinkConfig link;
@@ -330,6 +367,7 @@ int main()
 {
 	geometry();
 	apertureDetection();
+	borderScaling();
 	policy();
 	visibilityPolicy();
 	manager();

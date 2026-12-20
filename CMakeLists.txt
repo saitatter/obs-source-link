@@ -35,6 +35,7 @@ add_library(
   ${CMAKE_PROJECT_NAME}
   MODULE
   src/plugin-main.cpp
+  src/obs/border-filter.cpp
   src/obs/scene-adapter.cpp
   src/obs/scene-observer.cpp
   src/obs/frontend-controller.cpp

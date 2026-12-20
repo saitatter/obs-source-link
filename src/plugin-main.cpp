@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+#include "obs/border-filter.hpp"
 #include "obs/frontend-controller.hpp"
 
 #include <obs-module.h>
@@ -14,6 +15,7 @@ std::unique_ptr<sl::FrontendController> controller;
 
 bool obs_module_load()
 {
+	sl::registerBorderFilter();
 	controller = std::make_unique<sl::FrontendController>();
 	if (!controller->start()) {
 		controller.reset();

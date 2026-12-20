@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "frontend-controller.hpp"
+#include "border-filter.hpp"
 #include "core/geometry.hpp"
 #include "ui/source-links-dock.hpp"
 #include "ui/text.hpp"
@@ -125,6 +126,8 @@ void FrontendController::suspend()
 	watchdog_.stop();
 	verification_.stop();
 	observer_.stop();
+	for (const auto &[id, link] : links_.links())
+		syncBorderFilter(scene(link.config.items[1].placement.sceneUuid), link.config, false);
 	scenes_.clear();
 	manual_.clear();
 	selected_.clear();
@@ -327,13 +330,15 @@ void FrontendController::reconcileLinks(const EventBatch &batch, bool all)
 void FrontendController::process(Link &link, const std::array<Observation, 2> &events,
 				 const std::array<Observation, 2> &visibilityEvents)
 {
+	const auto *entry = scene(link.config.items[0].placement.sceneUuid);
 	if (paused_ || !link.config.enabled) {
 		link.runtime.status = Status::Paused;
 		link.runtime.visibility.pending.reset();
+		syncBorderFilter(entry, link.config, false);
 		return;
 	}
+	syncBorderFilter(entry, link.config, true);
 	const auto prior = link.runtime.status;
-	const auto *entry = scene(link.config.items[0].placement.sceneUuid);
 	const auto current = inspect(entry, link.config);
 	const auto forced = link.runtime.forced;
 	const auto confirmed = link.runtime.confirmedWrites;
@@ -428,9 +433,14 @@ QString FrontendController::saveLink(LinkConfig config)
 	if (!acceptable)
 		return diagnostic;
 	const auto id = config.id;
+	std::optional<LinkConfig> previous;
+	if (const auto *existing = links_.find(id))
+		previous = existing->config;
 	const auto driver = initialAuthority(config);
 	if (const auto error = links_.put(std::move(config)); error != ConfigError::None)
 		return configError(error);
+	if (previous && previous->items[1] != links_.find(id)->config.items[1])
+		syncBorderFilter(scene(previous->items[1].placement.sceneUuid), *previous, false);
 	auto &link = *links_.find(id);
 	links_.reset(link, driver);
 	watch();
@@ -476,6 +486,8 @@ void FrontendController::removeLink(const std::string &id)
 {
 	if (!editable())
 		return;
+	if (const auto *existing = links_.find(id))
+		syncBorderFilter(scene(existing->config.items[1].placement.sceneUuid), existing->config, false);
 	links_.erase(id);
 	watch();
 	obs_frontend_save();

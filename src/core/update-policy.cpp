@@ -57,7 +57,10 @@ Status usable(const LinkConfig &config, const Snapshots &current)
 	for (const auto error : {Status::Missing, Status::Unsupported, Status::Waiting})
 		if (current[0].status == error || current[1].status == error)
 			return error;
-	if (config.mode == Mode::Aperture && !apertureFitsSource(config.aperture, current[1].width, current[1].height))
+	if (config.mode == Mode::Aperture &&
+	    (!validBorderScale(config.borderScale) ||
+	     !apertureFitsSource(effectiveAperture(config.aperture, config.borderScale), current[1].width,
+				 current[1].height)))
 		return Status::Unsupported;
 	return Status::Active;
 }

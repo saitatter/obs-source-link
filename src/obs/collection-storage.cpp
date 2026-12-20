@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "collection-storage.hpp"
+#include "core/geometry.hpp"
 
 #include <util/base.h>
 #include <plugin-support.h>
 
 #include <charconv>
+#include <cmath>
 #include <string_view>
 
 namespace sl {
@@ -121,6 +123,13 @@ bool readRecord(obs_data_t *record, LinkConfig &link)
 			return false;
 		link.syncVisibility = obs_data_get_bool(record, "syncVisibility");
 	}
+	if (obs_data_has_user_value(record, "borderScale")) {
+		if (type(record, "borderScale") != OBS_DATA_NUMBER)
+			return false;
+		link.borderScale = obs_data_get_double(record, "borderScale");
+		if (!validBorderScale(link.borderScale))
+			return false;
+	}
 	return uuid(link.id) && type(record, "enabled") == OBS_DATA_BOOLEAN &&
 	       readItem(record, "content", link.items[0], link.removed[0]) &&
 	       readItem(record, "frame", link.items[1], link.removed[1]) &&
@@ -137,6 +146,8 @@ DataRef writeRecord(const LinkConfig &link)
 	obs_data_set_bool(record.get(), "enabled", link.enabled);
 	if (link.syncVisibility)
 		obs_data_set_bool(record.get(), "syncVisibility", true);
+	if (std::abs(link.borderScale - 1.0) > 1e-9)
+		obs_data_set_double(record.get(), "borderScale", link.borderScale);
 	obs_data_set_string(record.get(), "direction", directions[static_cast<std::size_t>(link.direction)]);
 	obs_data_set_string(record.get(), "geometryMode", modes[static_cast<std::size_t>(link.mode)]);
 	obs_data_set_string(record.get(), "initialDriver", drivers[index(link.initialDriver)]);

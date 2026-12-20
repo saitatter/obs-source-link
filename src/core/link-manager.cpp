@@ -13,6 +13,7 @@ ConfigError LinkManager::validate(const LinkConfig &config) const
 	if (config.id.empty() || a.sceneUuid.empty() || a.sceneUuid != b.sceneUuid || a.itemId <= 0 || b.itemId <= 0 ||
 	    a == b || config.items[0].sourceUuid.empty() || config.items[1].sourceUuid.empty() ||
 	    !validInsets(config.aperture, Mode::Aperture) || !validInsets(config.margins, Mode::FixedMargins) ||
+	    !validBorderScale(config.borderScale) ||
 	    (config.direction != Direction::Bidirectional && config.initialDriver != initialAuthority(config)))
 		return ConfigError::Invalid;
 

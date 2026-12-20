@@ -1,0 +1,56 @@
+uniform float4x4 ViewProj;
+uniform texture2d image;
+
+uniform float4 src_insets;
+uniform float4 dst_insets;
+
+sampler_state textureSampler {
+	Filter    = Linear;
+	AddressU  = Clamp;
+	AddressV  = Clamp;
+};
+
+struct VertData {
+	float4 pos : POSITION;
+	float2 uv  : TEXCOORD0;
+};
+
+VertData VSMain(VertData v_in)
+{
+	VertData v_out;
+	v_out.pos = mul(float4(v_in.pos.xyz, 1.0), ViewProj);
+	v_out.uv  = v_in.uv;
+	return v_out;
+}
+
+float remapAxis(float u, float srcStart, float srcEnd, float dstStart, float dstEnd)
+{
+	float srcRight = 1.0 - srcEnd;
+	float dstRight = 1.0 - dstEnd;
+	if (dstStart > 0.0 && u < dstStart) {
+		return (u / dstStart) * srcStart;
+	}
+	if (dstEnd > 0.0 && u > dstRight) {
+		return srcRight + ((u - dstRight) / dstEnd) * srcEnd;
+	}
+	float dstSpan = max(dstRight - dstStart, 1e-6);
+	float srcSpan = max(srcRight - srcStart, 1e-6);
+	return srcStart + ((u - dstStart) / dstSpan) * srcSpan;
+}
+
+float4 PSMain(VertData v_in) : TARGET
+{
+	float2 uv;
+	uv.x = remapAxis(v_in.uv.x, src_insets.x, src_insets.z, dst_insets.x, dst_insets.z);
+	uv.y = remapAxis(v_in.uv.y, src_insets.y, src_insets.w, dst_insets.y, dst_insets.w);
+	return image.Sample(textureSampler, uv);
+}
+
+technique Draw
+{
+	pass
+	{
+		vertex_shader = VSMain(v_in);
+		pixel_shader  = PSMain(v_in);
+	}
+}

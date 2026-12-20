@@ -92,6 +92,24 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 			updatePreview();
 		});
 	}
+	borderRow_ = new QWidget;
+	auto *borderLayout = new QFormLayout(borderRow_);
+	borderLayout->setContentsMargins(0, 0, 0, 0);
+	borderScale_ = new QDoubleSpinBox;
+	borderScale_->setObjectName("borderScale");
+	borderScale_->setKeyboardTracking(false);
+	borderScale_->setRange(10, 400);
+	borderScale_->setDecimals(0);
+	borderScale_->setSingleStep(10);
+	borderScale_->setSuffix(QStringLiteral("%"));
+	borderScale_->setValue(config_.borderScale * 100.0);
+	borderLayout->addRow(label("Editor.BorderScale"), borderScale_);
+	form->addRow(borderRow_);
+	connect(borderScale_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+		config_.borderScale = value / 100.0;
+		updatePreview();
+	});
+
 	auto *actions = new QHBoxLayout;
 	capture_ = new QPushButton(label("Editor.Capture"));
 	capture_->setObjectName("captureAperture");
@@ -135,6 +153,8 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	connect(detect_, &QPushButton::clicked, this, [this] { detectOpening(); });
 	connect(reset, &QPushButton::clicked, this, [this] {
 		(geometry_->currentIndex() ? config_.margins : config_.aperture) = {};
+		if (!geometry_->currentIndex())
+			config_.borderScale = 1.0;
 		refreshFields();
 	});
 	for (auto *combo : {endpoints_[0], endpoints_[1], geometry_, units_})
@@ -201,8 +221,13 @@ void LinkEditorDialog::refreshFields()
 	const auto current = draft();
 	const bool fixed = current.mode == Mode::FixedMargins;
 	unitRow_->setVisible(!fixed);
+	borderRow_->setVisible(!fixed);
 	capture_->setVisible(!fixed);
 	detect_->setVisible(!fixed);
+	{
+		const QSignalBlocker block(borderScale_);
+		borderScale_->setValue(current.borderScale * 100.0);
+	}
 	const auto scale = units();
 	const auto insets = fixed ? current.margins : current.aperture;
 	for (std::size_t i = 0; i < insets_.size(); ++i) {
@@ -253,6 +278,7 @@ void LinkEditorDialog::capturePlacement()
 		return;
 	}
 	config_.aperture = *insets;
+	config_.borderScale = 1.0;
 	refreshFields();
 }
 
@@ -280,6 +306,7 @@ void LinkEditorDialog::detectOpening()
 		return;
 	}
 	config_.aperture = *insets;
+	config_.borderScale = 1.0;
 	refreshFields();
 }
 

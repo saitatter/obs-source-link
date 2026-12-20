@@ -54,6 +54,7 @@ struct LinkConfig {
 	Direction direction{Direction::ContentToFrame};
 	Mode mode{Mode::Aperture};
 	Insets aperture{}, margins{};
+	double borderScale{1.0};
 	bool enabled{true};
 	bool syncVisibility{false};
 	Endpoint initialDriver{Endpoint::Content};

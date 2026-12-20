@@ -38,7 +38,8 @@ private:
 	QComboBox *direction_, *geometry_, *units_, *driver_;
 	QCheckBox *syncVisibility_;
 	std::array<QDoubleSpinBox *, 4> insets_;
-	QWidget *unitRow_;
+	QDoubleSpinBox *borderScale_;
+	QWidget *unitRow_, *borderRow_;
 	QLabel *computed_, *preview_;
 	QPushButton *capture_, *detect_, *apply_;
 };

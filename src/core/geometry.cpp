@@ -84,6 +84,24 @@ bool validInsets(Insets insets, Mode mode)
 	       (1 - insets.left - insets.right >= minimumExtent && 1 - insets.top - insets.bottom >= minimumExtent);
 }
 
+bool validBorderScale(double scale)
+{
+	return std::isfinite(scale) && scale >= 0.05 && scale <= 10.0;
+}
+
+Insets effectiveAperture(Insets aperture, double borderScale)
+{
+	if (!validInsets(aperture, Mode::Aperture) || !validBorderScale(borderScale) ||
+	    std::abs(borderScale - 1.0) <= 1e-9)
+		return aperture;
+	const double openW = 1.0 - aperture.left - aperture.right;
+	const double openH = 1.0 - aperture.top - aperture.bottom;
+	const double totalW = openW + borderScale * (aperture.left + aperture.right);
+	const double totalH = openH + borderScale * (aperture.top + aperture.bottom);
+	return {(borderScale * aperture.left) / totalW, (borderScale * aperture.top) / totalH,
+		(borderScale * aperture.right) / totalW, (borderScale * aperture.bottom) / totalH};
+}
+
 bool apertureFitsSource(Insets insets, uint32_t width, uint32_t height)
 {
 	return (1 - insets.left - insets.right) * width >= 1 - 1e-9 &&
@@ -116,7 +134,10 @@ std::optional<Pose> boxPose(const std::array<Vec2, 4> &points)
 
 std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose)
 {
-	const auto insets = link.mode == Mode::Aperture ? link.aperture : link.margins;
+	if (link.mode == Mode::Aperture && !validBorderScale(link.borderScale))
+		return {};
+	const auto insets = link.mode == Mode::Aperture ? effectiveAperture(link.aperture, link.borderScale)
+							: link.margins;
 	if (!validPose(pose) || !validInsets(insets, link.mode))
 		return {};
 	Pose result = pose;

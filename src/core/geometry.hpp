@@ -15,6 +15,8 @@ Vec2 operator-(Vec2 a, Vec2 b);
 Vec2 operator*(Vec2 vector, double scalar);
 bool validPose(const Pose &pose);
 bool validInsets(Insets insets, Mode mode);
+bool validBorderScale(double scale);
+Insets effectiveAperture(Insets aperture, double borderScale);
 bool apertureFitsSource(Insets insets, uint32_t width, uint32_t height);
 bool samePose(const Pose &a, const Pose &b, double tolerance = cornerTolerance);
 std::array<Vec2, 4> corners(const Pose &pose);
