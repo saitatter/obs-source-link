@@ -38,7 +38,7 @@
     },
     "name": "obs-source-link",
     "displayName": "OBS Source Link",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "author": "OBS Source Link contributors",
     "website": "https://github.com/saitatter/obs-source-link",
     "email": "saitatter@users.noreply.github.com"
