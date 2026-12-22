@@ -102,8 +102,8 @@ void SceneObserver::submit(const Watch *watch, obs_sceneitem_t *item, SignalKind
 				event.visibility = {++sequence_,
 						    QThread::currentThread() == uiThread_ && writingVisibility_ == key};
 			else if (kind == SignalKind::Transform)
-				event.transform = {++sequence_,
-						   QThread::currentThread() == uiThread_ && writing_ == key};
+				event.transform = {++sequence_, QThread::currentThread() == uiThread_ &&
+									(writing_[0] == key || writing_[1] == key)};
 			++batch_.notifications;
 		}
 	}
@@ -134,9 +134,19 @@ WriteResult SceneObserver::write(const SceneEntry *entry, const LinkConfig &conf
 {
 	// Only the UI thread reads writing_. A synchronous libobs callback can observe it
 	// while render-thread callbacks only enqueue their immutable identities.
-	writing_ = config.items[index(write.follower)].placement;
+	writing_ = {config.items[index(write.follower)].placement, std::nullopt};
 	const auto result = apply(entry, config, baseline, write);
-	writing_.reset();
+	writing_ = {};
+	return result;
+}
+
+PairWriteResult SceneObserver::writePair(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
+					 const std::array<Pose, 2> &desired,
+					 std::optional<std::array<int, 4>> contentCrop)
+{
+	writing_ = {config.items[0].placement, config.items[1].placement};
+	const auto result = applyPair(entry, config, baseline, desired, contentCrop);
+	writing_ = {};
 	return result;
 }
 

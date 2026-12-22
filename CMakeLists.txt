@@ -42,6 +42,7 @@ add_library(
   src/obs/collection-storage.cpp
   src/ui/source-links-dock.cpp
   src/ui/link-editor-dialog.cpp
+  src/ui/placement-pad.cpp
 )
 target_compile_features(${CMAKE_PROJECT_NAME} PRIVATE cxx_std_20)
 target_link_libraries(

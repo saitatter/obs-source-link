@@ -6,10 +6,14 @@
 #include "ui/text.hpp"
 
 #include <plugin-support.h>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QImage>
 #include <algorithm>
 #include <cstdlib>
 #include <numbers>
 #include <cmath>
+#include <vector>
 
 namespace sl {
 namespace {
@@ -255,6 +259,67 @@ Snapshots FrontendController::snapshots(const LinkConfig &config) const
 	return inspect(scene(config.items[0].placement.sceneUuid), config);
 }
 
+std::optional<Insets> FrontendController::frameOuterInsets(const LinkConfig &config) const
+{
+	const auto path = frameImagePath(config);
+	if (path.empty())
+		return {};
+	const QFileInfo fi(QString::fromStdString(path));
+	if (!fi.exists() || !fi.isFile())
+		return {};
+	const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
+	const qint64 size = fi.size();
+	if (const auto it = outerInsetsCache_.find(path);
+	    it != outerInsetsCache_.end() && it->second.mtimeMs == mtime && it->second.fileSize == size)
+		return it->second.insets;
+
+	std::optional<Insets> detected;
+	const QImage loaded(fi.filePath());
+	if (!loaded.isNull() && loaded.width() > 0 && loaded.height() > 0 && loaded.hasAlphaChannel()) {
+		const QImage alpha = loaded.convertToFormat(QImage::Format_Alpha8);
+		std::vector<uint8_t> bytes(static_cast<std::size_t>(alpha.width()) * alpha.height());
+		for (int y = 0; y < alpha.height(); ++y)
+			std::copy_n(alpha.constScanLine(y), alpha.width(),
+				    bytes.data() + static_cast<std::size_t>(y) * alpha.width());
+		detected = detectOpaqueOuterInsets(bytes.data(), static_cast<uint32_t>(alpha.width()),
+						   static_cast<uint32_t>(alpha.height()));
+	}
+	outerInsetsCache_[path] = {mtime, size, detected};
+	return detected;
+}
+
+Bounds FrontendController::pairVisualBounds(const LinkConfig &config, const Pose &content, const Pose &frame,
+					    Vec2 frameSourceSize) const
+{
+	Pose visibleFrame = frame;
+	if (const auto outer = frameOuterInsets(config)) {
+		Insets effective = *outer;
+		if (config.mode == Mode::Aperture && !paused_ && config.enabled) {
+			const auto dst = config.preserveCorners && frameSourceSize.x >= minimumExtent &&
+							 frameSourceSize.y >= minimumExtent
+						 ? aspectAperture(config.aperture, config.borderScale, frameSourceSize,
+								  {content.width, content.height})
+						 : effectiveAperture(config.aperture, config.borderScale);
+			effective = mapOuterInsets(*outer, config.aperture, dst);
+		}
+		visibleFrame = insetPose(frame, effective);
+	}
+	return combinedBounds(content, visibleFrame);
+}
+
+std::optional<PlacementInfo> FrontendController::placementInfo(const std::string &id) const
+{
+	const auto at = links_.links().find(id);
+	const auto canvas = canvasSize();
+	if (at == links_.links().end() || !canvas)
+		return {};
+	const auto current = snapshots(at->second.config);
+	if (current[0].status != Status::Active || current[1].status != Status::Active)
+		return {};
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	return PlacementInfo{*canvas, pairVisualBounds(at->second.config, current[0].pose, current[1].pose, frameSrc)};
+}
+
 void FrontendController::selectScene(std::string sceneId)
 {
 	manual_ = std::move(sceneId);
@@ -319,6 +384,8 @@ void FrontendController::reconcileLinks(const EventBatch &batch, bool all)
 		refreshScenes();
 	else if (changed)
 		refreshDock();
+	else if (!dirty.empty() && dock_)
+		dock_->refreshPlacement();
 	syncBorderFilters();
 	updateTimers();
 
@@ -384,22 +451,36 @@ void FrontendController::syncBorderFilters()
 		if (link.config.removed[1] || frame.sourceUuid.empty())
 			continue;
 		const bool inSelected = frame.placement.sceneUuid == selected_;
-		const bool wantsFilter = !paused_ && link.config.enabled && link.config.mode == Mode::Aperture &&
-					 std::abs(link.config.borderScale - 1.0) > 1e-4;
+		const bool wantsFilter =
+			!paused_ && link.config.enabled && link.config.mode == Mode::Aperture &&
+			(std::abs(link.config.borderScale - 1.0) > 1e-4 || link.config.preserveCorners);
 		auto [it, inserted] = winners.emplace(frame.sourceUuid, &link);
 		if (inserted)
 			continue;
 		const bool prevInSelected = it->second->config.items[1].placement.sceneUuid == selected_;
-		const bool prevWants = !paused_ && it->second->config.enabled &&
-				       it->second->config.mode == Mode::Aperture &&
-				       std::abs(it->second->config.borderScale - 1.0) > 1e-4;
+		const bool prevWants =
+			!paused_ && it->second->config.enabled && it->second->config.mode == Mode::Aperture &&
+			(std::abs(it->second->config.borderScale - 1.0) > 1e-4 || it->second->config.preserveCorners);
 		if (inSelected && !prevInSelected)
 			it->second = &link;
 		else if (inSelected == prevInSelected && wantsFilter && !prevWants)
 			it->second = &link;
 	}
-	for (const auto &[sourceUuid, link] : winners)
-		syncBorderFilter(scene(link->config.items[1].placement.sceneUuid), link->config, !paused_);
+	for (const auto &[sourceUuid, link] : winners) {
+		const auto *entry = scene(link->config.items[1].placement.sceneUuid);
+		std::optional<Insets> dstOverride;
+		if (!paused_ && link->config.enabled && link->config.mode == Mode::Aperture &&
+		    link->config.preserveCorners) {
+			const auto current = inspect(entry, link->config);
+			if (current[0].status == Status::Active && current[1].status == Status::Active) {
+				const Vec2 frameSrc{static_cast<double>(current[1].width),
+						    static_cast<double>(current[1].height)};
+				dstOverride = aspectAperture(link->config.aperture, link->config.borderScale, frameSrc,
+							     {current[0].pose.width, current[0].pose.height});
+			}
+		}
+		syncBorderFilter(entry, link->config, !paused_, dstOverride);
+	}
 }
 
 void FrontendController::updateTimers()
@@ -434,15 +515,16 @@ QString FrontendController::describe(const LinkConfig &config, bool &acceptable)
 		acceptable = status == Status::Waiting;
 		return statusDetail(status);
 	}
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
 	const auto driver = initialAuthority(config);
 	const auto follower = other(driver);
-	const auto desired = solve(config, driver, current[index(driver)].pose);
+	const auto desired = solve(config, driver, current[index(driver)].pose, frameSrc);
 	if (!desired)
 		return label("Error.Geometry");
 	acceptable = true;
 	if (paused_)
 		return label("Preview.Paused");
-	const auto aperture = solve(config, Endpoint::Frame, current[1].pose);
+	const auto aperture = solve(config, Endpoint::Frame, current[1].pose, frameSrc);
 	if (aperture && samePose(*aperture, current[0].pose))
 		return label("Preview.Aligned");
 	const auto &pose = *desired;
@@ -506,6 +588,205 @@ QString FrontendController::syncLink(const std::string &id, Endpoint driver)
 	process(*link, {});
 	updateTimers();
 	refreshDock();
+	return {};
+}
+
+QString FrontendController::placeLink(const std::string &id, Vec2 normalizedAnchor, double margin)
+{
+	auto *link = links_.find(id);
+	if (!editable() || !link)
+		return label("Error.ReadOnly");
+	const auto canvas = canvasSize();
+	if (!canvas)
+		return label("Error.Geometry");
+	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
+	const auto current = inspect(entry, link->config);
+	if (current[0].status != Status::Active || current[1].status != Status::Active)
+		return statusDetail(usable(link->config, current));
+
+	const bool active = !paused_ && link->config.enabled;
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	std::array<Pose, 2> basePoses{current[0].pose, current[1].pose};
+	if (active) {
+		const auto driver = link->config.direction == Direction::Bidirectional
+					    ? link->runtime.authority.value_or(initialAuthority(link->config))
+					    : initialAuthority(link->config);
+		const auto solved = solve(link->config, driver, current[index(driver)].pose, frameSrc);
+		if (!solved)
+			return label("Error.Geometry");
+		basePoses[index(driver)] = current[index(driver)].pose;
+		basePoses[index(other(driver))] = *solved;
+	}
+	const auto bounds = pairVisualBounds(link->config, basePoses[0], basePoses[1], frameSrc);
+	const auto delta = placementDelta(bounds, *canvas, normalizedAnchor, margin);
+	if (!delta)
+		return label("Error.Geometry");
+	if (std::hypot(delta->x, delta->y) < 0.01)
+		return {};
+
+	std::array<Pose, 2> desired{translatePose(basePoses[0], *delta), translatePose(basePoses[1], *delta)};
+	if (!validPose(desired[0]) || !validPose(desired[1]))
+		return label("Error.Geometry");
+	const auto result = observer_.writePair(entry, link->config, current, desired);
+	if (result.result != ApplyResult::Applied || !result.observed)
+		return label("Detail.Failed");
+
+	link->runtime.last = *result.observed;
+	link->runtime.pending.reset();
+	link->runtime.reversals = 0;
+	link->runtime.status = active ? Status::Active : Status::Paused;
+	++writes_;
+	return {};
+}
+
+QString FrontendController::resizeLink(const std::string &id, double widthPercent, Vec2 anchor, double margin)
+{
+	auto *link = links_.find(id);
+	if (!editable() || !link)
+		return label("Error.ReadOnly");
+	const auto canvas = canvasSize();
+	if (!canvas || !std::isfinite(widthPercent) || widthPercent < 1.0 || widthPercent > 200.0)
+		return label("Error.Geometry");
+	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
+	const auto current = inspect(entry, link->config);
+	if (current[0].status != Status::Active || current[1].status != Status::Active)
+		return statusDetail(usable(link->config, current));
+
+	const bool active = !paused_ && link->config.enabled;
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	Endpoint driver = Endpoint::Content;
+	std::array<Pose, 2> basePoses{current[0].pose, current[1].pose};
+	if (active) {
+		driver = link->config.direction == Direction::Bidirectional
+				 ? link->runtime.authority.value_or(initialAuthority(link->config))
+				 : initialAuthority(link->config);
+		const auto solved = solve(link->config, driver, current[index(driver)].pose, frameSrc);
+		if (!solved)
+			return label("Error.Geometry");
+		basePoses[index(driver)] = current[index(driver)].pose;
+		basePoses[index(other(driver))] = *solved;
+	}
+
+	const auto currentBounds = pairVisualBounds(link->config, basePoses[0], basePoses[1], frameSrc);
+	const auto factor = fitScaleFactor(currentBounds, *canvas, widthPercent, margin);
+	if (!factor)
+		return label("Error.Geometry");
+	if (std::abs(*factor - 1.0) < 1e-4)
+		return {};
+
+	std::array<Pose, 2> scaled{};
+	if (active) {
+		scaled[index(driver)] = scalePose(basePoses[index(driver)], *factor);
+		const auto solved = solve(link->config, driver, scaled[index(driver)], frameSrc);
+		if (!solved)
+			return label("Error.Geometry");
+		scaled[index(other(driver))] = *solved;
+	} else {
+		scaled[0] = scalePose(basePoses[0], *factor);
+		scaled[1] = scalePose(basePoses[1], *factor);
+	}
+
+	const auto scaledBounds = pairVisualBounds(link->config, scaled[0], scaled[1], frameSrc);
+	const auto delta = placementDelta(scaledBounds, *canvas, anchor, margin);
+	if (!delta)
+		return label("Error.Geometry");
+
+	std::array<Pose, 2> desired{translatePose(scaled[0], *delta), translatePose(scaled[1], *delta)};
+	if (!validPose(desired[0]) || !validPose(desired[1]))
+		return label("Error.Geometry");
+	const auto result = observer_.writePair(entry, link->config, current, desired);
+	if (result.result != ApplyResult::Applied || !result.observed)
+		return label("Detail.Failed");
+
+	link->runtime.last = *result.observed;
+	link->runtime.pending.reset();
+	link->runtime.reversals = 0;
+	link->runtime.status = active ? Status::Active : Status::Paused;
+	++writes_;
+	syncBorderFilters();
+	return {};
+}
+
+QString FrontendController::resizeLinkNonUniform(const std::string &id, double widthPercent, double heightPercent,
+						 Vec2 anchor, double margin)
+{
+	auto *link = links_.find(id);
+	if (!editable() || !link)
+		return label("Error.ReadOnly");
+	const auto canvas = canvasSize();
+	if (!canvas || !std::isfinite(widthPercent) || !std::isfinite(heightPercent) || widthPercent < 1.0 ||
+	    widthPercent > 200.0 || heightPercent < 1.0 || heightPercent > 200.0)
+		return label("Error.Geometry");
+	const double availW = canvas->x - 2.0 * margin;
+	const double availH = canvas->y - 2.0 * margin;
+	if (availW < minimumExtent || availH < minimumExtent)
+		return label("Error.Geometry");
+
+	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
+	const auto current = inspect(entry, link->config);
+	if (current[0].status != Status::Active || current[1].status != Status::Active)
+		return statusDetail(usable(link->config, current));
+
+	const bool active = !paused_ && link->config.enabled;
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	LinkConfig effectiveConfig = link->config;
+	const bool enablePreserve = active && effectiveConfig.mode == Mode::Aperture &&
+				    !effectiveConfig.preserveCorners;
+	if (enablePreserve)
+		effectiveConfig.preserveCorners = true;
+
+	std::array<Pose, 2> poses{current[0].pose, current[1].pose};
+	if (active) {
+		const auto solved = solve(effectiveConfig, Endpoint::Content, poses[0], frameSrc);
+		if (!solved)
+			return label("Error.Geometry");
+		poses[1] = *solved;
+	}
+
+	const double targetW = (widthPercent / 100.0) * availW;
+	const double targetH = (heightPercent / 100.0) * availH;
+	for (int iter = 0; iter < 3; ++iter) {
+		const auto bounds = pairVisualBounds(effectiveConfig, poses[0], poses[1], frameSrc);
+		if (bounds.width() < minimumExtent || bounds.height() < minimumExtent)
+			return label("Error.Geometry");
+		const double fx = targetW / bounds.width();
+		const double fy = targetH / bounds.height();
+		if (std::abs(fx - 1.0) < 1e-4 && std::abs(fy - 1.0) < 1e-4)
+			break;
+		poses[0] = scalePoseXY(poses[0], fx, fy);
+		if (active) {
+			const auto solved = solve(effectiveConfig, Endpoint::Content, poses[0], frameSrc);
+			if (!solved)
+				return label("Error.Geometry");
+			poses[1] = *solved;
+		} else {
+			poses[1] = scalePoseXY(poses[1], fx, fy);
+		}
+	}
+
+	const auto finalBounds = pairVisualBounds(effectiveConfig, poses[0], poses[1], frameSrc);
+	const auto delta = placementDelta(finalBounds, *canvas, anchor, margin);
+	if (!delta)
+		return label("Error.Geometry");
+	std::array<Pose, 2> desired{translatePose(poses[0], *delta), translatePose(poses[1], *delta)};
+	if (!validPose(desired[0]) || !validPose(desired[1]))
+		return label("Error.Geometry");
+
+	const auto crop = coverCrop(current[0].width, current[0].height, desired[0].width, desired[0].height);
+	const auto result = observer_.writePair(entry, effectiveConfig, current, desired, crop);
+	if (result.result != ApplyResult::Applied || !result.observed)
+		return label("Detail.Failed");
+
+	if (enablePreserve) {
+		link->config.preserveCorners = true;
+		obs_frontend_save();
+	}
+	link->runtime.last = *result.observed;
+	link->runtime.pending.reset();
+	link->runtime.reversals = 0;
+	link->runtime.status = active ? Status::Active : Status::Paused;
+	++writes_;
+	syncBorderFilters();
 	return {};
 }
 

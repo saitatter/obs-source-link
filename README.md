@@ -93,6 +93,7 @@ Choose **Aperture** (recommended for PNG and animated overlays) and fill the fou
 
 - **Enable/Pause checkbox (On column):** Persistently pauses or resumes a single link so you can adjust either item independently.
 - **Pause all / Resume all:** Temporarily pauses all links until the scene collection is reopened.
+- **Quick placement:** Expand the collapsible 2D mini-canvas in the dock to position the selected linked pair by clicking any of the 8 cardinal points or center, or clicking and dragging anywhere between them (hold Shift to disable snapping). Use the **W** and **H** sliders (or scroll the mouse wheel over the mini-canvas) to resize in place while keeping the current anchor and **Margin** (in canvas pixels). Keep **Lock ratio** checked for uniform scaling, or uncheck it to resize width and height independently with centered smart crop on Content (A) and crisp 9-slice border corners on Frame (B).
 - **Edit / Rebind:** Modify any parameter or rebind a missing endpoint after a source is removed.
 - **Duplicate:** Open a new link dialog pre-filled with the selected link's settings.
 - **Sync now:** Immediately re-aligns the selected link (useful after a conflict suspension or manual override).
@@ -115,6 +116,7 @@ Choose **Aperture** (recommended for PNG and animated overlays) and fill the fou
 | **Remove** | Deletes the link without moving either source in OBS. |
 | **Sync now** | Forces an immediate alignment pass on the selected link. |
 | **Pause all** | Pauses all links for the current session without modifying saved per-link enabled states. |
+| **Quick placement** | Collapsible 2D mini-canvas for moving the selected linked pair to the 8 cardinal points, center, or any position in between, resizing uniformly or non-uniformly (**W**/**H %** + **Lock ratio** + mouse wheel with smart camera crop and crisp 9-slice corners), and setting an optional canvas-edge **Margin** in pixels. |
 
 ### Link editor parameters
 

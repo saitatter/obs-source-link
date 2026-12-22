@@ -121,14 +121,15 @@ std::optional<Write> reconcile(const LinkConfig &config, Runtime &state, const S
 	if (config.direction == Direction::Bidirectional)
 		authority = forced.value_or(external.value_or(state.authority.value_or(authority)));
 
-	const auto aperture = solve(config, Endpoint::Frame, current[1].pose);
+	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	const auto aperture = solve(config, Endpoint::Frame, current[1].pose, frameSrc);
 	if (aperture && samePose(*aperture, current[0].pose)) {
 		state.authority = authority;
 		state.status = Status::Active;
 		return {};
 	}
 
-	const auto desired = solve(config, authority, current[index(authority)].pose);
+	const auto desired = solve(config, authority, current[index(authority)].pose, frameSrc);
 	if (!desired) {
 		state.status = Status::Unsupported;
 		return {};

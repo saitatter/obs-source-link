@@ -89,12 +89,14 @@ void filterRender(void *data, gs_effect_t *)
 	obs_source_process_filter_end(filter->context, filter->effect, 0, 0);
 }
 
-bool needsFilter(const LinkConfig &config, bool active)
+bool needsFilter(const LinkConfig &config, bool active, Insets dst)
 {
+	const auto &ap = config.aperture;
+	const bool changed = std::abs(dst.left - ap.left) > 1e-4 || std::abs(dst.top - ap.top) > 1e-4 ||
+			     std::abs(dst.right - ap.right) > 1e-4 || std::abs(dst.bottom - ap.bottom) > 1e-4;
 	return active && config.enabled && !config.removed[1] && config.mode == Mode::Aperture &&
-	       validBorderScale(config.borderScale) && std::abs(config.borderScale - 1.0) > 1e-4 &&
-	       (config.aperture.left > 0 || config.aperture.top > 0 || config.aperture.right > 0 ||
-		config.aperture.bottom > 0);
+	       validBorderScale(config.borderScale) && changed &&
+	       (ap.left > 0 || ap.top > 0 || ap.right > 0 || ap.bottom > 0);
 }
 
 SourceRef resolveFrameSource(const SceneEntry *entry, const LinkConfig &config)
@@ -139,19 +141,19 @@ void registerBorderFilter()
 	obs_register_source(&info);
 }
 
-void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active)
+void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active, std::optional<Insets> dstOverride)
 {
 	SourceRef frame = resolveFrameSource(entry, config);
 	if (!frame)
 		return;
 	SourceRef existing{obs_source_get_filter_by_name(frame.get(), filterName)};
-	if (!needsFilter(config, active)) {
+	const auto dst = dstOverride.value_or(effectiveAperture(config.aperture, config.borderScale));
+	if (!needsFilter(config, active, dst)) {
 		if (existing)
 			obs_source_filter_remove(frame.get(), existing.get());
 		return;
 	}
 
-	const auto dst = effectiveAperture(config.aperture, config.borderScale);
 	obs_data_t *settings = obs_data_create();
 	obs_data_set_double(settings, "src_left", config.aperture.left);
 	obs_data_set_double(settings, "src_top", config.aperture.top);

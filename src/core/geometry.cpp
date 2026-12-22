@@ -102,6 +102,52 @@ Insets effectiveAperture(Insets aperture, double borderScale)
 		(borderScale * aperture.right) / totalW, (borderScale * aperture.bottom) / totalH};
 }
 
+Insets aspectAperture(Insets aperture, double borderScale, Vec2 frameSourceSize, Vec2 contentCanvasSize)
+{
+	if (!validInsets(aperture, Mode::Aperture) || !validBorderScale(borderScale) ||
+	    frameSourceSize.x < minimumExtent || frameSourceSize.y < minimumExtent ||
+	    contentCanvasSize.x < minimumExtent || contentCanvasSize.y < minimumExtent)
+		return effectiveAperture(aperture, borderScale);
+
+	const double openW = 1.0 - aperture.left - aperture.right;
+	const double openH = 1.0 - aperture.top - aperture.bottom;
+	const double openSrcW = frameSourceSize.x * openW;
+	const double openSrcH = frameSourceSize.y * openH;
+	if (openSrcW < minimumExtent || openSrcH < minimumExtent)
+		return effectiveAperture(aperture, borderScale);
+
+	const double sx = contentCanvasSize.x / openSrcW;
+	const double sy = contentCanvasSize.y / openSrcH;
+	const double sb = std::min(sx, sy) * borderScale;
+	const double frameW = contentCanvasSize.x + sb * frameSourceSize.x * (aperture.left + aperture.right);
+	const double frameH = contentCanvasSize.y + sb * frameSourceSize.y * (aperture.top + aperture.bottom);
+	if (frameW < minimumExtent || frameH < minimumExtent)
+		return effectiveAperture(aperture, borderScale);
+
+	const Insets dst{(sb * frameSourceSize.x * aperture.left) / frameW,
+			 (sb * frameSourceSize.y * aperture.top) / frameH,
+			 (sb * frameSourceSize.x * aperture.right) / frameW,
+			 (sb * frameSourceSize.y * aperture.bottom) / frameH};
+	return validInsets(dst, Mode::Aperture) ? dst : effectiveAperture(aperture, borderScale);
+}
+
+Insets mapOuterInsets(Insets outer, Insets srcAperture, Insets dstAperture)
+{
+	if (!validInsets(outer, Mode::Aperture) || !validInsets(srcAperture, Mode::Aperture) ||
+	    !validInsets(dstAperture, Mode::Aperture))
+		return outer;
+	auto mapSide = [](double o, double s, double d) {
+		if (s > 1e-9 && o <= s)
+			return o * (d / s);
+		return o;
+	};
+	const Insets mapped{mapSide(outer.left, srcAperture.left, dstAperture.left),
+			    mapSide(outer.top, srcAperture.top, dstAperture.top),
+			    mapSide(outer.right, srcAperture.right, dstAperture.right),
+			    mapSide(outer.bottom, srcAperture.bottom, dstAperture.bottom)};
+	return validInsets(mapped, Mode::Aperture) ? mapped : outer;
+}
+
 bool apertureFitsSource(Insets insets, uint32_t width, uint32_t height)
 {
 	return (1 - insets.left - insets.right) * width >= 1 - 1e-9 &&
@@ -132,16 +178,50 @@ std::optional<Pose> boxPose(const std::array<Vec2, 4> &points)
 	return pose;
 }
 
-std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose)
+std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose, Vec2 frameSourceSize)
 {
 	if (link.mode == Mode::Aperture && !validBorderScale(link.borderScale))
 		return {};
-	const auto insets = link.mode == Mode::Aperture ? effectiveAperture(link.aperture, link.borderScale)
-							: link.margins;
-	if (!validPose(pose) || !validInsets(insets, link.mode))
+	if (!validPose(pose))
+		return {};
+
+	Insets insets = link.mode == Mode::Aperture ? effectiveAperture(link.aperture, link.borderScale) : link.margins;
+	const bool fromFrame = driver == Endpoint::Frame;
+
+	if (link.mode == Mode::Aperture && link.preserveCorners && validInsets(link.aperture, Mode::Aperture) &&
+	    frameSourceSize.x >= minimumExtent && frameSourceSize.y >= minimumExtent) {
+		const auto &ap = link.aperture;
+		const double bs = link.borderScale;
+		const double openW = 1.0 - ap.left - ap.right;
+		const double openH = 1.0 - ap.top - ap.bottom;
+		const double openSrcW = frameSourceSize.x * openW;
+		const double openSrcH = frameSourceSize.y * openH;
+		if (openSrcW >= minimumExtent && openSrcH >= minimumExtent) {
+			if (!fromFrame) {
+				insets = aspectAperture(ap, bs, frameSourceSize, {pose.width, pose.height});
+			} else {
+				const double bSrcW = frameSourceSize.x * (ap.left + ap.right);
+				const double bSrcH = frameSourceSize.y * (ap.top + ap.bottom);
+				const double cw1 = pose.width / (1.0 + bs * (ap.left + ap.right) / openW);
+				const double sx1 = cw1 / openSrcW;
+				const double ch1 = pose.height - (sx1 * bs) * bSrcH;
+				if (cw1 >= minimumExtent && ch1 >= minimumExtent && (ch1 / openSrcH) >= sx1 - 1e-9) {
+					insets = aspectAperture(ap, bs, frameSourceSize, {cw1, ch1});
+				} else {
+					const double ch2 = pose.height / (1.0 + bs * (ap.top + ap.bottom) / openH);
+					const double sy2 = ch2 / openSrcH;
+					const double cw2 = pose.width - (sy2 * bs) * bSrcW;
+					if (cw2 < minimumExtent || ch2 < minimumExtent)
+						return {};
+					insets = aspectAperture(ap, bs, frameSourceSize, {cw2, ch2});
+				}
+			}
+		}
+	}
+
+	if (!validInsets(insets, link.mode))
 		return {};
 	Pose result = pose;
-	const bool fromFrame = driver == Endpoint::Frame;
 	auto offsetX = insets.left;
 	auto offsetY = insets.top;
 	if (link.mode == Mode::Aperture) {
@@ -260,6 +340,53 @@ std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t w
 												: std::nullopt;
 }
 
+std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t width, uint32_t height, uint8_t threshold)
+{
+	if (!alpha || !width || !height)
+		return {};
+	uint32_t minX = width, maxX = 0, minY = height, maxY = 0;
+	bool found = false;
+	for (uint32_t y = 0; y < height; ++y) {
+		const auto *row = alpha + static_cast<std::size_t>(y) * width;
+		for (uint32_t x = 0; x < width; ++x) {
+			if (row[x] < threshold)
+				continue;
+			found = true;
+			minX = std::min(minX, x);
+			maxX = std::max(maxX, x);
+			minY = std::min(minY, y);
+			maxY = std::max(maxY, y);
+		}
+	}
+	if (!found)
+		return {};
+	const Insets result{static_cast<double>(minX) / width, static_cast<double>(minY) / height,
+			    static_cast<double>(width - 1 - maxX) / width,
+			    static_cast<double>(height - 1 - maxY) / height};
+	return validInsets(result, Mode::Aperture) ? std::optional{result} : std::nullopt;
+}
+
+Insets effectiveOuterInsets(Insets outer, Insets aperture, double borderScale)
+{
+	if (!validInsets(outer, Mode::Aperture) || !validInsets(aperture, Mode::Aperture) ||
+	    !validBorderScale(borderScale) || std::abs(borderScale - 1.0) <= 1e-9)
+		return outer;
+	const double openW = 1.0 - aperture.left - aperture.right;
+	const double openH = 1.0 - aperture.top - aperture.bottom;
+	const double totalW = openW + borderScale * (aperture.left + aperture.right);
+	const double totalH = openH + borderScale * (aperture.top + aperture.bottom);
+	auto mapSide = [](double outerSide, double apertureSide, double scale, double total) {
+		if (outerSide <= apertureSide)
+			return (outerSide * scale) / total;
+		return (apertureSide * scale + (outerSide - apertureSide)) / total;
+	};
+	const Insets mapped{mapSide(outer.left, aperture.left, borderScale, totalW),
+			    mapSide(outer.top, aperture.top, borderScale, totalH),
+			    mapSide(outer.right, aperture.right, borderScale, totalW),
+			    mapSide(outer.bottom, aperture.bottom, borderScale, totalH)};
+	return validInsets(mapped, Mode::Aperture) ? mapped : outer;
+}
+
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop)
 {
 	const auto x = int64_t{width} - crop[0] - crop[2];
@@ -267,6 +394,145 @@ std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::ar
 	if (x <= 0 || y <= 0 || std::ranges::any_of(crop, [](int value) { return value < 0; }))
 		return {};
 	return Vec2{static_cast<double>(x), static_cast<double>(y)};
+}
+
+std::array<int, 4> coverCrop(uint32_t sourceWidth, uint32_t sourceHeight, double targetWidth, double targetHeight)
+{
+	if (!sourceWidth || !sourceHeight || !std::isfinite(targetWidth) || !std::isfinite(targetHeight) ||
+	    targetWidth < minimumExtent || targetHeight < minimumExtent)
+		return {0, 0, 0, 0};
+	const double srcW = static_cast<double>(sourceWidth);
+	const double srcH = static_cast<double>(sourceHeight);
+	const double targetAspect = targetWidth / targetHeight;
+	const double srcAspect = srcW / srcH;
+	if (srcAspect > targetAspect) {
+		const int effW = std::clamp(static_cast<int>(std::llround(srcH * targetAspect)), 1,
+					    static_cast<int>(sourceWidth));
+		const int total = static_cast<int>(sourceWidth) - effW;
+		const int left = total / 2;
+		return {left, 0, total - left, 0};
+	}
+	const int effH =
+		std::clamp(static_cast<int>(std::llround(srcW / targetAspect)), 1, static_cast<int>(sourceHeight));
+	const int total = static_cast<int>(sourceHeight) - effH;
+	const int top = total / 2;
+	return {0, top, 0, total - top};
+}
+
+Pose translatePose(const Pose &pose, Vec2 delta)
+{
+	Pose result = pose;
+	result.origin = pose.origin + delta;
+	return result;
+}
+
+Pose scalePose(const Pose &pose, double factor)
+{
+	return scalePoseXY(pose, factor, factor);
+}
+
+Pose scalePoseXY(const Pose &pose, double factorX, double factorY)
+{
+	Pose result = pose;
+	result.width = pose.width * factorX;
+	result.height = pose.height * factorY;
+	return result;
+}
+
+Pose insetPose(const Pose &pose, Insets normalizedInsets)
+{
+	if (!validPose(pose) || !validInsets(normalizedInsets, Mode::Aperture))
+		return pose;
+	const double left = normalizedInsets.left * pose.width;
+	const double top = normalizedInsets.top * pose.height;
+	const double width = pose.width * (1.0 - normalizedInsets.left - normalizedInsets.right);
+	const double height = pose.height * (1.0 - normalizedInsets.top - normalizedInsets.bottom);
+	if (width < minimumExtent || height < minimumExtent)
+		return pose;
+	return {pose.origin + pose.xAxis * left + pose.yAxis * top, pose.xAxis, pose.yAxis, width, height};
+}
+
+Bounds combinedBounds(const Pose &a, const Pose &b)
+{
+	const auto ac = corners(a);
+	const auto bc = corners(b);
+	Bounds result{ac[0].x, ac[0].y, ac[0].x, ac[0].y};
+	for (const auto &list : {ac, bc}) {
+		for (const auto &p : list) {
+			result.minX = std::min(result.minX, p.x);
+			result.minY = std::min(result.minY, p.y);
+			result.maxX = std::max(result.maxX, p.x);
+			result.maxY = std::max(result.maxY, p.y);
+		}
+	}
+	return result;
+}
+
+std::optional<Vec2> placementDelta(const Bounds &pairBounds, Vec2 canvasSize, Vec2 normalizedAnchor, double margin)
+{
+	if (!within(pairBounds.minX) || !within(pairBounds.minY) || !within(pairBounds.maxX) ||
+	    !within(pairBounds.maxY) || pairBounds.width() < 0 || pairBounds.height() < 0 || !within(canvasSize.x) ||
+	    !within(canvasSize.y) || canvasSize.x < minimumExtent || canvasSize.y < minimumExtent ||
+	    !std::isfinite(normalizedAnchor.x) || !std::isfinite(normalizedAnchor.y) || !within(margin) || margin < 0)
+		return {};
+
+	const double availW = canvasSize.x - 2.0 * margin - pairBounds.width();
+	const double availH = canvasSize.y - 2.0 * margin - pairBounds.height();
+	const double ax = std::clamp(normalizedAnchor.x, 0.0, 1.0);
+	const double ay = std::clamp(normalizedAnchor.y, 0.0, 1.0);
+	const double targetMinX = availW <= 0.0 ? (canvasSize.x - pairBounds.width()) * 0.5 : margin + ax * availW;
+	const double targetMinY = availH <= 0.0 ? (canvasSize.y - pairBounds.height()) * 0.5 : margin + ay * availH;
+	if (!within(targetMinX) || !within(targetMinY) || !within(targetMinX + pairBounds.width()) ||
+	    !within(targetMinY + pairBounds.height()))
+		return {};
+	return Vec2{targetMinX - pairBounds.minX, targetMinY - pairBounds.minY};
+}
+
+Vec2 normalizedPlacement(const Bounds &pairBounds, Vec2 canvasSize, double margin)
+{
+	const double availW = canvasSize.x - 2.0 * margin - pairBounds.width();
+	const double availH = canvasSize.y - 2.0 * margin - pairBounds.height();
+	const double u = availW <= minimumExtent ? 0.5 : std::clamp((pairBounds.minX - margin) / availW, 0.0, 1.0);
+	const double v = availH <= minimumExtent ? 0.5 : std::clamp((pairBounds.minY - margin) / availH, 0.0, 1.0);
+	return {u, v};
+}
+
+double fitPercent(const Bounds &pairBounds, Vec2 canvasSize, double margin)
+{
+	const double availW = std::max(minimumExtent, canvasSize.x - 2.0 * margin);
+	const double availH = std::max(minimumExtent, canvasSize.y - 2.0 * margin);
+	if (pairBounds.width() < minimumExtent || pairBounds.height() < minimumExtent)
+		return 0.0;
+	return 100.0 * std::max(pairBounds.width() / availW, pairBounds.height() / availH);
+}
+
+std::optional<double> fitScaleFactor(const Bounds &pairBounds, Vec2 canvasSize, double targetPercent, double margin)
+{
+	if (!within(canvasSize.x) || !within(canvasSize.y) || canvasSize.x < minimumExtent ||
+	    canvasSize.y < minimumExtent || !within(margin) || margin < 0.0 || !std::isfinite(targetPercent) ||
+	    targetPercent <= 0.0 || pairBounds.width() < minimumExtent || pairBounds.height() < minimumExtent)
+		return {};
+	const double availW = canvasSize.x - 2.0 * margin;
+	const double availH = canvasSize.y - 2.0 * margin;
+	if (availW < minimumExtent || availH < minimumExtent)
+		return {};
+	const double maxFitScale = std::min(availW / pairBounds.width(), availH / pairBounds.height());
+	const double factor = (targetPercent / 100.0) * maxFitScale;
+	return std::isfinite(factor) && factor > 0.0 ? std::optional{factor} : std::nullopt;
+}
+
+Vec2 snapNormalizedAnchor(Vec2 raw, double threshold)
+{
+	auto snapAxis = [threshold](double value) {
+		const double clamped = std::clamp(value, 0.0, 1.0);
+		if (threshold <= 0.0)
+			return clamped;
+		for (const double anchorPoint : {0.0, 0.5, 1.0})
+			if (std::abs(clamped - anchorPoint) <= threshold)
+				return anchorPoint;
+		return clamped;
+	};
+	return {snapAxis(raw.x), snapAxis(raw.y)};
 }
 
 Vec2 anchor(double width, double height, Align horizontal, Align vertical)

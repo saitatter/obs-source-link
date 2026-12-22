@@ -12,6 +12,12 @@ struct Vec2 {
 	double x{}, y{};
 };
 
+struct Bounds {
+	double minX{}, minY{}, maxX{}, maxY{};
+	double width() const { return maxX - minX; }
+	double height() const { return maxY - minY; }
+};
+
 struct Pose {
 	Vec2 origin{}, xAxis{1, 0}, yAxis{0, 1};
 	double width{}, height{};
@@ -55,6 +61,7 @@ struct LinkConfig {
 	Mode mode{Mode::Aperture};
 	Insets aperture{}, margins{};
 	double borderScale{1.0};
+	bool preserveCorners{false};
 	bool enabled{true};
 	bool syncVisibility{false};
 	Endpoint initialDriver{Endpoint::Content};

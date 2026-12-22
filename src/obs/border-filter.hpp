@@ -2,10 +2,12 @@
 #pragma once
 
 #include "scene-adapter.hpp"
+#include <optional>
 
 namespace sl {
 
 void registerBorderFilter();
-void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active);
+void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active,
+		      std::optional<Insets> dstOverride = {});
 
 } // namespace sl

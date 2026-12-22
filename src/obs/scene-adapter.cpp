@@ -149,25 +149,11 @@ float stableScale(double extent, double sourceExtent)
 	return scale;
 }
 
-void accessScene(void *opaque, obs_scene_t *scene)
+std::optional<obs_transform_info> buildTransform(obs_sceneitem_t *item, const Snapshot &before, const Pose &pose)
 {
-	auto &access = *static_cast<SceneAccess *>(opaque);
-	std::array items{resolve(scene, access.config, 0), resolve(scene, access.config, 1)};
-	access.result = {snapshot(items[0], Endpoint::Content), snapshot(items[1], Endpoint::Frame)};
-	if (!access.write)
-		return;
-	if (!sameInput(access.result[0], (*access.baseline)[0]) || !sameInput(access.result[1], (*access.baseline)[1]))
-		return;
-
-	const auto follower = index(access.write->follower);
-	auto *item = items[follower];
-	const auto &before = access.result[follower];
-	const auto &pose = access.write->desired;
 	const auto size = effectiveSize(before.width, before.height, before.crop);
-	if (!item || before.status != Status::Active || !size || !validPose(pose)) {
-		access.applied.result = ApplyResult::Invalid;
-		return;
-	}
+	if (!item || before.status != Status::Active || !size || !validPose(pose))
+		return {};
 	obs_transform_info info{};
 	obs_sceneitem_get_info2(item, &info);
 	info.scale.x = stableScale(pose.width, size->x);
@@ -180,11 +166,29 @@ void accessScene(void *opaque, obs_scene_t *scene)
 	info.pos.x = static_cast<float>(position.x);
 	info.pos.y = static_cast<float>(position.y);
 	if (!std::isfinite(info.scale.x) || !std::isfinite(info.scale.y) || info.scale.x <= 0 || info.scale.y <= 0 ||
-	    !std::isfinite(info.rot) || !std::isfinite(info.pos.x) || !std::isfinite(info.pos.y)) {
+	    !std::isfinite(info.rot) || !std::isfinite(info.pos.x) || !std::isfinite(info.pos.y))
+		return {};
+	return info;
+}
+
+void accessScene(void *opaque, obs_scene_t *scene)
+{
+	auto &access = *static_cast<SceneAccess *>(opaque);
+	std::array items{resolve(scene, access.config, 0), resolve(scene, access.config, 1)};
+	access.result = {snapshot(items[0], Endpoint::Content), snapshot(items[1], Endpoint::Frame)};
+	if (!access.write)
+		return;
+	if (!sameInput(access.result[0], (*access.baseline)[0]) || !sameInput(access.result[1], (*access.baseline)[1]))
+		return;
+
+	const auto follower = index(access.write->follower);
+	auto *item = items[follower];
+	const auto info = buildTransform(item, access.result[follower], access.write->desired);
+	if (!info) {
 		access.applied.result = ApplyResult::Invalid;
 		return;
 	}
-	obs_sceneitem_set_info2(item, &info);
+	obs_sceneitem_set_info2(item, &*info);
 	access.applied = {ApplyResult::Applied, snapshot(item, access.write->follower)};
 }
 
@@ -197,6 +201,14 @@ obs_scene_t *parentScene(const SceneEntry *entry, const LinkConfig &config)
 }
 
 } // namespace
+
+std::optional<Vec2> canvasSize()
+{
+	obs_video_info info{};
+	if (!obs_get_video_info(&info) || !info.base_width || !info.base_height)
+		return {};
+	return Vec2{static_cast<double>(info.base_width), static_cast<double>(info.base_height)};
+}
 
 std::vector<SceneEntry> frontendScenes()
 {
@@ -278,6 +290,50 @@ WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snaps
 	SceneAccess access{config, {}, &baseline, &write, {}};
 	if (auto *scene = parentScene(entry, config))
 		obs_scene_atomic_update(scene, accessScene, &access);
+	return access.applied;
+}
+
+PairWriteResult applyPair(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
+			  const std::array<Pose, 2> &desired, std::optional<std::array<int, 4>> contentCrop)
+{
+	struct PairAccess {
+		const LinkConfig &config;
+		const Snapshots &baseline;
+		const std::array<Pose, 2> &desired;
+		std::optional<std::array<int, 4>> contentCrop;
+		PairWriteResult applied;
+	} access{config, baseline, desired, contentCrop, {}};
+	if (auto *scene = parentScene(entry, config)) {
+		obs_scene_atomic_update(
+			scene,
+			[](void *opaque, obs_scene_t *s) {
+				auto &a = *static_cast<PairAccess *>(opaque);
+				std::array items{resolve(s, a.config, 0), resolve(s, a.config, 1)};
+				const Snapshots current{snapshot(items[0], Endpoint::Content),
+							snapshot(items[1], Endpoint::Frame)};
+				if (!sameInput(current[0], a.baseline[0]) || !sameInput(current[1], a.baseline[1]))
+					return;
+				Snapshot contentBefore = current[0];
+				if (a.contentCrop)
+					contentBefore.crop = *a.contentCrop;
+				const auto info0 = buildTransform(items[0], contentBefore, a.desired[0]);
+				const auto info1 = buildTransform(items[1], current[1], a.desired[1]);
+				if (!info0 || !info1) {
+					a.applied.result = ApplyResult::Invalid;
+					return;
+				}
+				if (a.contentCrop) {
+					obs_sceneitem_crop crop{(*a.contentCrop)[0], (*a.contentCrop)[1],
+								(*a.contentCrop)[2], (*a.contentCrop)[3]};
+					obs_sceneitem_set_crop(items[0], &crop);
+				}
+				obs_sceneitem_set_info2(items[0], &*info0);
+				obs_sceneitem_set_info2(items[1], &*info1);
+				a.applied = {ApplyResult::Applied, Snapshots{snapshot(items[0], Endpoint::Content),
+									     snapshot(items[1], Endpoint::Frame)}};
+			},
+			&access);
+	}
 	return access.applied;
 }
 

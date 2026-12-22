@@ -14,6 +14,11 @@ namespace sl {
 
 class SourceLinksDock;
 
+struct PlacementInfo {
+	Vec2 canvas{};
+	Bounds bounds{};
+};
+
 class FrontendController final : public QObject {
 public:
 	FrontendController();
@@ -32,6 +37,7 @@ public:
 	std::optional<LinkConfig> draftFromSelection() const;
 	std::string frameImagePath(const LinkConfig &config) const;
 	Snapshots snapshots(const LinkConfig &config) const;
+	std::optional<PlacementInfo> placementInfo(const std::string &id) const;
 	uint64_t generation() const { return observer_.generation(); }
 
 	void selectScene(std::string scene);
@@ -39,6 +45,10 @@ public:
 	QString saveLink(LinkConfig config);
 	QString setEnabled(const std::string &id, bool enabled, Endpoint driver);
 	QString syncLink(const std::string &id, Endpoint driver);
+	QString placeLink(const std::string &id, Vec2 normalizedAnchor, double margin);
+	QString resizeLink(const std::string &id, double widthPercent, Vec2 anchor, double margin);
+	QString resizeLinkNonUniform(const std::string &id, double widthPercent, double heightPercent, Vec2 anchor,
+				     double margin);
 	void removeLink(const std::string &id);
 	void pauseAll();
 
@@ -57,14 +67,24 @@ private:
 		     const std::array<Observation, 2> &visibilityEvents = {});
 	void updateTimers();
 	void syncBorderFilters();
+	std::optional<Insets> frameOuterInsets(const LinkConfig &config) const;
+	Bounds pairVisualBounds(const LinkConfig &config, const Pose &content, const Pose &frame,
+				Vec2 frameSourceSize = {}) const;
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();
+
+	struct OuterInsetsCache {
+		qint64 mtimeMs{};
+		qint64 fileSize{};
+		std::optional<Insets> insets;
+	};
 
 	SceneObserver observer_;
 	LinkManager links_;
 	std::vector<SceneEntry> scenes_;
 	std::optional<CollectionData> staged_;
 	DataRef opaque_;
+	mutable std::map<std::string, OuterInsetsCache> outerInsetsCache_;
 	QPointer<SourceLinksDock> dock_;
 	QTimer watchdog_, verification_;
 	QElapsedTimer clock_;

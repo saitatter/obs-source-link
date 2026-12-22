@@ -38,6 +38,9 @@ public:
 	uint64_t generation() const { return generation_; }
 	WriteResult write(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
 			  const Write &write);
+	PairWriteResult writePair(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
+				  const std::array<Pose, 2> &desired,
+				  std::optional<std::array<int, 4>> contentCrop = {});
 	bool writeVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write);
 
 private:
@@ -58,7 +61,8 @@ private:
 	EventBatch batch_;
 	std::set<Placement> endpoints_;
 	std::map<std::string, std::unique_ptr<Watch>> watches_;
-	std::optional<Placement> writing_, writingVisibility_;
+	std::array<std::optional<Placement>, 2> writing_;
+	std::optional<Placement> writingVisibility_;
 	bool scheduled_{}, accepting_{};
 };
 

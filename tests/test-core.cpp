@@ -361,6 +361,128 @@ void visibilityPolicy()
 	CHECK(write && write->follower == Endpoint::Frame && write->visible);
 }
 
+void placement()
+{
+	auto near = [](double a, double b, double eps = 1e-6) {
+		return std::abs(a - b) <= eps;
+	};
+	const Vec2 canvas{1920, 1080};
+	const Pose content{{120, 110}, {1, 0}, {0, 1}, 320, 180};
+	const Pose frame{{100, 100}, {1, 0}, {0, 1}, 360, 200};
+	const auto bounds = combinedBounds(content, frame);
+	CHECK(near(bounds.minX, 100) && near(bounds.minY, 100));
+	CHECK(near(bounds.maxX, 460) && near(bounds.maxY, 300));
+
+	// All 8 cardinal points + center with 0 margin.
+	const auto nw = placementDelta(bounds, canvas, {0.0, 0.0}, 0.0);
+	CHECK(nw && near(bounds.minX + nw->x, 0) && near(bounds.minY + nw->y, 0));
+	const auto se = placementDelta(bounds, canvas, {1.0, 1.0}, 0.0);
+	CHECK(se && near(bounds.maxX + se->x, 1920) && near(bounds.maxY + se->y, 1080));
+	const auto center = placementDelta(bounds, canvas, {0.5, 0.5}, 0.0);
+	CHECK(center && near(bounds.minX + center->x, 780) && near(bounds.minY + center->y, 440));
+	const auto north = placementDelta(bounds, canvas, {0.5, 0.0}, 0.0);
+	CHECK(north && near(bounds.minX + north->x, 780) && near(bounds.minY + north->y, 0));
+
+	// Intermediate point between NW and N with 24 px margin.
+	const auto custom = placementDelta(bounds, canvas, {0.25, 0.0}, 24.0);
+	CHECK(custom);
+	const auto movedContent = translatePose(content, *custom);
+	const auto movedFrame = translatePose(frame, *custom);
+	const auto movedBounds = combinedBounds(movedContent, movedFrame);
+	CHECK(near(movedBounds.minY, 24.0));
+	CHECK(near(movedBounds.minX, 24.0 + 0.25 * (1920.0 - 48.0 - 360.0)));
+	const auto roundTrip = normalizedPlacement(movedBounds, canvas, 24.0);
+	CHECK(near(roundTrip.x, 0.25) && near(roundTrip.y, 0.0));
+
+	// Rotated pair stays inside canvas bounds.
+	const double rad = 30.0 * std::numbers::pi / 180.0;
+	const Vec2 rx{std::cos(rad), std::sin(rad)};
+	const Vec2 ry{-rx.y, rx.x};
+	const Pose rotFrame{{500, 400}, rx, ry, 400, 200};
+	const Pose rotContent{{520, 420}, rx, ry, 300, 150};
+	const auto rotBounds = combinedBounds(rotContent, rotFrame);
+	const auto rotNe = placementDelta(rotBounds, canvas, {1.0, 0.0}, 10.0);
+	CHECK(rotNe);
+	const auto movedRotBounds = combinedBounds(translatePose(rotContent, *rotNe), translatePose(rotFrame, *rotNe));
+	CHECK(near(movedRotBounds.maxX, 1910.0) && near(movedRotBounds.minY, 10.0));
+
+	// Oversized pair centers gracefully without inverting.
+	const Bounds oversized{0, 0, 2000, 1200};
+	const auto overDelta = placementDelta(oversized, canvas, {1.0, 0.0}, 20.0);
+	CHECK(overDelta && near(oversized.minX + overDelta->x, -40.0) && near(oversized.minY + overDelta->y, -60.0));
+
+	// Snap helper: cardinal points, edge-sliding between points, and free interior.
+	const auto snappedCorner = snapNormalizedAnchor({0.03, 0.04}, 0.06);
+	CHECK(near(snappedCorner.x, 0.0) && near(snappedCorner.y, 0.0));
+	const auto snappedEdge = snapNormalizedAnchor({0.25, 0.03}, 0.06);
+	CHECK(near(snappedEdge.x, 0.25) && near(snappedEdge.y, 0.0));
+	const auto freeInterior = snapNormalizedAnchor({0.25, 0.30}, 0.06);
+	CHECK(near(freeInterior.x, 0.25) && near(freeInterior.y, 0.30));
+
+	// Invalid inputs rejected.
+	CHECK(!placementDelta(bounds, {0, 1080}, {0.5, 0.5}, 0.0).has_value());
+	CHECK(!placementDelta(bounds, canvas, {0.5, 0.5}, -5.0).has_value());
+
+	// Outer transparent padding detection and insetPose.
+	constexpr uint32_t imgW = 100, imgH = 100;
+	std::vector<uint8_t> imgAlpha(imgW * imgH, 0);
+	for (uint32_t y = 20; y < 80; ++y)
+		for (uint32_t x = 10; x < 90; ++x)
+			imgAlpha[static_cast<std::size_t>(y) * imgW + x] = 255;
+	const auto outer = detectOpaqueOuterInsets(imgAlpha.data(), imgW, imgH);
+	CHECK(outer && near(outer->left, 0.10) && near(outer->top, 0.20) && near(outer->right, 0.10) &&
+	      near(outer->bottom, 0.20));
+	const Pose paddedFrame{{0, 0}, {1, 0}, {0, 1}, 500, 400};
+	const Pose trimmed = insetPose(paddedFrame, *outer);
+	CHECK(near(trimmed.origin.x, 50) && near(trimmed.origin.y, 80) && near(trimmed.width, 400) &&
+	      near(trimmed.height, 240));
+	// Snapping to Bottom-Left with 0 px margin aligns the visible border, pushing transparent padding off-canvas.
+	const auto visBounds = combinedBounds(trimmed, trimmed);
+	const auto bl = placementDelta(visBounds, canvas, {0.0, 1.0}, 0.0);
+	CHECK(bl && near(paddedFrame.origin.x + bl->x, -50.0) && near(visBounds.minX + bl->x, 0.0) &&
+	      near(visBounds.maxY + bl->y, 1080.0));
+
+	// Uniform scaling preserves aspect ratio and stays pinned to anchor + margin.
+	const Pose scaledFrame = scalePose(frame, 1.5);
+	CHECK(near(scaledFrame.width, 540.0) && near(scaledFrame.height, 300.0));
+	const auto scaledBounds = combinedBounds(scaledFrame, scaledFrame);
+	const auto pinnedTr = placementDelta(scaledBounds, canvas, {1.0, 0.0}, 20.0);
+	CHECK(pinnedTr && near(scaledBounds.maxX + pinnedTr->x, 1900.0) && near(scaledBounds.minY + pinnedTr->y, 20.0));
+
+	// Fit scaling constrains by the limiting axis (height for a taller-than-16:9 pair) so top/bottom never clip.
+	const Bounds tallPair{0, 0, 400, 300};
+	const auto fullFit = fitScaleFactor(tallPair, canvas, 100.0, 0.0);
+	CHECK(fullFit && near(tallPair.height() * *fullFit, 1080.0) && near(tallPair.width() * *fullFit, 1440.0));
+	CHECK(near(fitPercent({0, 0, 1440, 1080}, canvas, 0.0), 100.0));
+	const auto halfFitWithMargin = fitScaleFactor(tallPair, canvas, 50.0, 40.0);
+	CHECK(halfFitWithMargin && near(tallPair.height() * *halfFitWithMargin, 500.0));
+
+	// Smart cover crop preserves camera aspect ratio without squishing.
+	const auto squareCrop = coverCrop(1920, 1080, 400, 400);
+	CHECK(squareCrop == std::array<int, 4>({420, 0, 420, 0}));
+	const auto wideCrop = coverCrop(1920, 1080, 960, 270);
+	CHECK(wideCrop == std::array<int, 4>({0, 270, 0, 270}));
+	const auto matchCrop = coverCrop(1920, 1080, 640, 360);
+	CHECK(matchCrop == std::array<int, 4>({0, 0, 0, 0}));
+
+	// Aspect-preserving 9-slice solve round-trips exactly in both directions.
+	LinkConfig crisp;
+	crisp.mode = Mode::Aperture;
+	crisp.aperture = {0.1, 0.1, 0.1, 0.1};
+	crisp.preserveCorners = true;
+	const Vec2 frameSrc{1000, 600};
+	const Pose sqContent{{200, 200}, {1, 0}, {0, 1}, 480, 480};
+	const auto crispFrame = solve(crisp, Endpoint::Content, sqContent, frameSrc);
+	CHECK(crispFrame && near(crispFrame->width, 600.0) && near(crispFrame->height, 552.0));
+	const auto crispBack = solve(crisp, Endpoint::Frame, *crispFrame, frameSrc);
+	CHECK(crispBack && samePose(*crispBack, sqContent, 1e-6));
+	const Pose wideContent{{200, 200}, {1, 0}, {0, 1}, 800, 240};
+	const auto crispWideFrame = solve(crisp, Endpoint::Content, wideContent, frameSrc);
+	CHECK(crispWideFrame && near(crispWideFrame->width, 900.0) && near(crispWideFrame->height, 300.0));
+	const auto crispWideBack = solve(crisp, Endpoint::Frame, *crispWideFrame, frameSrc);
+	CHECK(crispWideBack && samePose(*crispWideBack, wideContent, 1e-6));
+}
+
 } // namespace
 
 int main()
@@ -370,5 +492,6 @@ int main()
 	borderScaling();
 	policy();
 	visibilityPolicy();
+	placement();
 	manager();
 }

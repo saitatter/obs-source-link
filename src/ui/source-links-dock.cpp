@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "source-links-dock.hpp"
+#include "core/geometry.hpp"
 #include "link-editor-dialog.hpp"
 #include "obs/frontend-controller.hpp"
+#include "placement-pad.hpp"
 #include "text.hpp"
 
 #include <algorithm>
+#include <cmath>
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -23,6 +30,34 @@ namespace {
 
 constexpr int idRole = Qt::UserRole;
 constexpr int detailRole = Qt::UserRole + 1;
+
+QString anchorText(Vec2 anchor)
+{
+	auto match = [](double value, double target) {
+		return std::abs(value - target) <= 0.015;
+	};
+	if (match(anchor.x, 0.0) && match(anchor.y, 0.0))
+		return label("Placement.TopLeft");
+	if (match(anchor.x, 0.5) && match(anchor.y, 0.0))
+		return label("Placement.TopCenter");
+	if (match(anchor.x, 1.0) && match(anchor.y, 0.0))
+		return label("Placement.TopRight");
+	if (match(anchor.x, 0.0) && match(anchor.y, 0.5))
+		return label("Placement.MiddleLeft");
+	if (match(anchor.x, 0.5) && match(anchor.y, 0.5))
+		return label("Placement.Center");
+	if (match(anchor.x, 1.0) && match(anchor.y, 0.5))
+		return label("Placement.MiddleRight");
+	if (match(anchor.x, 0.0) && match(anchor.y, 1.0))
+		return label("Placement.BottomLeft");
+	if (match(anchor.x, 0.5) && match(anchor.y, 1.0))
+		return label("Placement.BottomCenter");
+	if (match(anchor.x, 1.0) && match(anchor.y, 1.0))
+		return label("Placement.BottomRight");
+	return label("Placement.Custom")
+		.arg(static_cast<int>(std::round(anchor.x * 100.0)))
+		.arg(static_cast<int>(std::round(anchor.y * 100.0)));
+}
 
 QString itemName(const LinkConfig &config, std::size_t index, const std::vector<ItemEntry> &items)
 {
@@ -112,6 +147,121 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	buttons->addWidget(sync_, 2, 1);
 	buttons->addWidget(pause_, 3, 0, 1, 2);
 	layout->addLayout(buttons);
+
+	placementToggle_ = new QToolButton;
+	placementToggle_->setObjectName("placementToggle");
+	placementToggle_->setText(label("Placement.Title"));
+	placementToggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+	placementToggle_->setArrowType(Qt::DownArrow);
+	placementToggle_->setCheckable(true);
+	placementToggle_->setChecked(true);
+	placementToggle_->setAutoRaise(true);
+	layout->addWidget(placementToggle_);
+
+	placementPanel_ = new QWidget;
+	auto *placementLayout = new QVBoxLayout(placementPanel_);
+	placementLayout->setContentsMargins(0, 0, 0, 0);
+	placementLayout->setSpacing(4);
+	placementPad_ = new PlacementPad([this](Vec2 anchor) { placeSelected(anchor); },
+					 [this](std::optional<Vec2> hovered) { updatePlacementReadout(hovered); },
+					 [this](int deltaPercent) {
+						 const auto info = controller_.placementInfo(selectedLink());
+						 if (!info)
+							 return;
+						 const double cur =
+							 fitPercent(info->bounds, info->canvas, margin_->value());
+						 resizeSelectedFit(std::clamp(cur + deltaPercent, 5.0, 100.0));
+					 });
+	placementPad_->setObjectName("placementPad");
+	placementPad_->setAccessibleName(label("Placement.Title"));
+	placementPad_->setToolTip(label("Placement.Tooltip"));
+	placementLayout->addWidget(placementPad_);
+
+	auto *sizeGrid = new QGridLayout;
+	sizeGrid->setContentsMargins(0, 0, 0, 0);
+	sizeGrid->setHorizontalSpacing(6);
+	sizeGrid->setVerticalSpacing(2);
+	auto *widthLabel = new QLabel(label("Placement.Width"));
+	widthSlider_ = new QSlider(Qt::Horizontal);
+	widthSlider_->setObjectName("placementWidthSlider");
+	widthSlider_->setRange(5, 100);
+	widthSlider_->setToolTip(label("Placement.SizeTooltip"));
+	widthSpin_ = new QSpinBox;
+	widthSpin_->setObjectName("placementWidthSpin");
+	widthSpin_->setRange(5, 100);
+	widthSpin_->setSingleStep(1);
+	widthSpin_->setSuffix(label("Placement.PercentSuffix"));
+	widthSpin_->setToolTip(label("Placement.SizeTooltip"));
+	widthLabel->setBuddy(widthSpin_);
+
+	auto *heightLabel = new QLabel(label("Placement.Height"));
+	heightSlider_ = new QSlider(Qt::Horizontal);
+	heightSlider_->setObjectName("placementHeightSlider");
+	heightSlider_->setRange(5, 100);
+	heightSlider_->setToolTip(label("Placement.SizeTooltip"));
+	heightSpin_ = new QSpinBox;
+	heightSpin_->setObjectName("placementHeightSpin");
+	heightSpin_->setRange(5, 100);
+	heightSpin_->setSingleStep(1);
+	heightSpin_->setSuffix(label("Placement.PercentSuffix"));
+	heightSpin_->setToolTip(label("Placement.SizeTooltip"));
+	heightLabel->setBuddy(heightSpin_);
+
+	lockRatio_ = new QCheckBox(label("Placement.LockRatio"));
+	lockRatio_->setObjectName("placementLockRatio");
+	lockRatio_->setChecked(true);
+	lockRatio_->setToolTip(label("Placement.LockRatioTooltip"));
+
+	sizeGrid->addWidget(widthLabel, 0, 0);
+	sizeGrid->addWidget(widthSlider_, 0, 1);
+	sizeGrid->addWidget(widthSpin_, 0, 2);
+	sizeGrid->addWidget(lockRatio_, 0, 3, 2, 1, Qt::AlignVCenter);
+	sizeGrid->addWidget(heightLabel, 1, 0);
+	sizeGrid->addWidget(heightSlider_, 1, 1);
+	sizeGrid->addWidget(heightSpin_, 1, 2);
+	sizeGrid->setColumnStretch(1, 1);
+	placementLayout->addLayout(sizeGrid);
+
+	auto *placementRow = new QHBoxLayout;
+	auto *marginLabel = new QLabel(label("Placement.Margin"));
+	margin_ = new QSpinBox;
+	margin_->setObjectName("placementMargin");
+	margin_->setRange(0, 500);
+	margin_->setSingleStep(4);
+	margin_->setSuffix(label("Placement.PxSuffix"));
+	margin_->setToolTip(label("Placement.MarginTooltip"));
+	marginLabel->setBuddy(margin_);
+	placementPos_ = new QLabel;
+	placementPos_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	placementRow->addWidget(marginLabel);
+	placementRow->addWidget(margin_);
+	placementRow->addStretch(1);
+	placementRow->addWidget(placementPos_);
+	placementLayout->addLayout(placementRow);
+	layout->addWidget(placementPanel_);
+
+	connect(placementToggle_, &QToolButton::toggled, this, [this](bool expanded) {
+		placementToggle_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+		placementPanel_->setVisible(expanded);
+	});
+	auto beginDrag = [this] {
+		resizeAnchor_ = placementPad_->currentAnchor().value_or(Vec2{0.5, 0.5});
+	};
+	auto endDrag = [this] {
+		resizeAnchor_.reset();
+	};
+	connect(widthSlider_, &QSlider::sliderPressed, this, beginDrag);
+	connect(widthSlider_, &QSlider::sliderReleased, this, endDrag);
+	connect(heightSlider_, &QSlider::sliderPressed, this, beginDrag);
+	connect(heightSlider_, &QSlider::sliderReleased, this, endDrag);
+	connect(widthSlider_, &QSlider::valueChanged, this, [this](int value) { resizeSelectedAxis(true, value); });
+	connect(widthSpin_, &QSpinBox::valueChanged, this, [this](int value) { resizeSelectedAxis(true, value); });
+	connect(heightSlider_, &QSlider::valueChanged, this, [this](int value) { resizeSelectedAxis(false, value); });
+	connect(heightSpin_, &QSpinBox::valueChanged, this, [this](int value) { resizeSelectedAxis(false, value); });
+	connect(margin_, &QSpinBox::valueChanged, this, [this](int value) {
+		placementPad_->setMargin(static_cast<double>(value));
+		refreshPlacement();
+	});
 
 	connect(scenes_, &QComboBox::currentIndexChanged, this, [this] {
 		feedback({});
@@ -229,6 +379,99 @@ void SourceLinksDock::selectionChanged()
 			 : add_->isEnabled()       ? QString{}
 						   : label("Dock.NeedItems"));
 	detail_->setVisible(!detail_->text().isEmpty());
+	refreshPlacement();
+}
+
+void SourceLinksDock::refreshPlacement()
+{
+	const auto id = selectedLink();
+	const auto info = !id.empty() && controller_.editable() ? controller_.placementInfo(id) : std::nullopt;
+	placementPad_->setPlacement(info);
+	placementPad_->setEnabled(info.has_value());
+	placementPad_->setCursor(info.has_value() ? Qt::PointingHandCursor : Qt::ArrowCursor);
+	const bool usable = info.has_value();
+	widthSlider_->setEnabled(usable);
+	widthSpin_->setEnabled(usable);
+	heightSlider_->setEnabled(usable);
+	heightSpin_->setEnabled(usable);
+	lockRatio_->setEnabled(usable);
+	if (info && info->canvas.x > 0.0 && info->canvas.y > 0.0) {
+		const double availW = std::max(1.0, info->canvas.x - 2.0 * margin_->value());
+		const double availH = std::max(1.0, info->canvas.y - 2.0 * margin_->value());
+		const int wPct = std::clamp(static_cast<int>(std::round((info->bounds.width() / availW) * 100.0)),
+					    widthSpin_->minimum(), widthSpin_->maximum());
+		const int hPct = std::clamp(static_cast<int>(std::round((info->bounds.height() / availH) * 100.0)),
+					    heightSpin_->minimum(), heightSpin_->maximum());
+		const QSignalBlocker b1(widthSlider_), b2(widthSpin_), b3(heightSlider_), b4(heightSpin_);
+		widthSlider_->setValue(wPct);
+		widthSpin_->setValue(wPct);
+		heightSlider_->setValue(hPct);
+		heightSpin_->setValue(hPct);
+	}
+	margin_->setEnabled(controller_.editable());
+	updatePlacementReadout(std::nullopt);
+}
+
+void SourceLinksDock::placeSelected(Vec2 anchor)
+{
+	const auto id = selectedLink();
+	if (id.empty())
+		return;
+	const auto error = controller_.placeLink(id, anchor, static_cast<double>(margin_->value()));
+	feedback(error);
+	refreshPlacement();
+}
+
+void SourceLinksDock::resizeSelectedFit(double fitPct)
+{
+	const auto id = selectedLink();
+	if (id.empty())
+		return;
+	const auto anchor = resizeAnchor_.value_or(placementPad_->currentAnchor().value_or(Vec2{0.5, 0.5}));
+	const auto error = controller_.resizeLink(id, fitPct, anchor, static_cast<double>(margin_->value()));
+	feedback(error);
+	refreshPlacement();
+}
+
+void SourceLinksDock::resizeSelectedAxis(bool widthAxis, int percent)
+{
+	const auto id = selectedLink();
+	if (id.empty())
+		return;
+	const auto info = controller_.placementInfo(id);
+	if (!info)
+		return;
+	const double margin = static_cast<double>(margin_->value());
+	const auto anchor = resizeAnchor_.value_or(placementPad_->currentAnchor().value_or(Vec2{0.5, 0.5}));
+	if (lockRatio_->isChecked()) {
+		const double availW = std::max(1.0, info->canvas.x - 2.0 * margin);
+		const double availH = std::max(1.0, info->canvas.y - 2.0 * margin);
+		const double curAxisPct = widthAxis ? (info->bounds.width() / availW) * 100.0
+						    : (info->bounds.height() / availH) * 100.0;
+		const double curFit = fitPercent(info->bounds, info->canvas, margin);
+		const double targetFit = curAxisPct > 1e-4 ? std::clamp(curFit * (percent / curAxisPct), 5.0, 100.0)
+							   : static_cast<double>(percent);
+		resizeSelectedFit(targetFit);
+		return;
+	}
+	const double wPct = widthAxis ? static_cast<double>(percent) : static_cast<double>(widthSpin_->value());
+	const double hPct = widthAxis ? static_cast<double>(heightSpin_->value()) : static_cast<double>(percent);
+	const auto error = controller_.resizeLinkNonUniform(id, wPct, hPct, anchor, margin);
+	feedback(error);
+	refreshPlacement();
+}
+
+void SourceLinksDock::updatePlacementReadout(std::optional<Vec2> hovered)
+{
+	if (hovered) {
+		placementPos_->setText(anchorText(*hovered));
+		return;
+	}
+	if (const auto current = placementPad_->currentAnchor()) {
+		placementPos_->setText(anchorText(*current));
+		return;
+	}
+	placementPos_->setText({});
 }
 
 void SourceLinksDock::openEditor(bool add, bool duplicate)

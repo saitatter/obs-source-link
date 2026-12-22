@@ -32,12 +32,20 @@ struct WriteResult {
 	std::optional<Snapshot> observed;
 };
 
+struct PairWriteResult {
+	ApplyResult result{ApplyResult::Stale};
+	std::optional<Snapshots> observed;
+};
+
+std::optional<Vec2> canvasSize();
 std::vector<SceneEntry> frontendScenes();
 std::string editedScene();
 std::vector<ItemEntry> sceneItems(const SceneEntry &entry);
 std::vector<ItemKey> selectedSceneItems(const SceneEntry &entry);
 Snapshots inspect(const SceneEntry *entry, const LinkConfig &config);
 WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline, const Write &write);
+PairWriteResult applyPair(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
+			  const std::array<Pose, 2> &desired, std::optional<std::array<int, 4>> contentCrop = {});
 bool applyVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write);
 std::string itemImagePath(const SceneEntry *entry, const LinkConfig &config, Endpoint endpoint);
 
