@@ -11,11 +11,13 @@
 ### Fixes
 
 - Fixed a thin line of background showing between the content and the inner edge of the frame. Existing Aperture links pick up the default overlap automatically.
+- The managed border filter no longer changes how soft and semi-transparent border edges blend.
 - The Source Links dock can now be made much smaller; its buttons rearrange to the available width and the rest scrolls.
 
 ### Refactors
 
 - Reduced idle work: unchanged border filters are no longer updated, a hidden dock skips placement updates, and checking a frame no longer locks its scene.
+- Image frames with a managed border are drawn directly instead of through an intermediate texture.
 
 ## 0.2.0
 

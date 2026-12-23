@@ -164,7 +164,11 @@ void filterRender(void *data, gs_effect_t *)
 	setInsets(filter->srcParam, filter->artwork);
 	setInsets(filter->dstParam, filter->drawn);
 	setCornerParams(*filter);
+	// Sources render premultiplied alpha.
+	gs_blend_state_push();
+	gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 	obs_source_process_filter_end(filter->context, filter->effect, 0, 0);
+	gs_blend_state_pop();
 }
 
 bool needsFilter(const LinkConfig &config, bool active, Insets dst)
@@ -195,7 +199,9 @@ void registerBorderFilter()
 	obs_source_info info{};
 	info.id = filterId;
 	info.type = OBS_SOURCE_TYPE_FILTER;
-	info.output_flags = OBS_SOURCE_VIDEO;
+	// Matching the color handling of the source keeps soft edges unchanged and lets OBS draw it
+	// directly, without an intermediate texture.
+	info.output_flags = OBS_SOURCE_VIDEO | OBS_SOURCE_SRGB;
 	info.get_name = filterDisplayName;
 	info.create = filterCreate;
 	info.destroy = filterDestroy;
