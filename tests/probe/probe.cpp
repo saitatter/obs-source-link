@@ -15,16 +15,19 @@
 #include <QDateTime>
 #include <QDialog>
 #include <QDockWidget>
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QImage>
 #include <QFile>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTextStream>
 #include <QTimer>
 #include <QTreeWidget>
@@ -349,6 +352,207 @@ void recordFixture(const SceneEntry &scene, const LinkConfig &link, obs_sceneite
 	report("Local synthetic recording verified: " + file);
 }
 
+QString resultDirectory()
+{
+	return QFileInfo(qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_RESULTS")).absolutePath();
+}
+
+QImage renderScene(obs_source_t *source)
+{
+	const auto latest = [] {
+		auto *path = obs_frontend_get_last_screenshot();
+		const auto result = QString::fromUtf8(path);
+		bfree(path);
+		return result;
+	};
+	const auto previous = latest();
+	config_set_string(obs_frontend_get_profile_config(), "SimpleOutput", "FilePath",
+			  resultDirectory().toUtf8().constData());
+	obs_frontend_take_source_screenshot(source);
+	QImage rendered;
+	require(wait([&] { return latest() != previous && rendered.load(latest()); }, 2500),
+		"OBS rendered screenshot received");
+	return rendered;
+}
+
+// Renders a dark frame with antialiased opening edges over white. Any bright pixel inside
+// the frame is background showing between the content and the border.
+void runSeam(QWidget *panel)
+{
+	const auto name = ("Source Link Seam " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
+	require(obs_frontend_add_scene_collection(name.constData()), "fresh seam collection created");
+	settle();
+	auto scenes = frontendScenes();
+	const auto at = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
+	require(at != scenes.end(), "seam scene resolves");
+	auto *scene = obs_scene_from_source(at->source.get());
+
+	DataRef white{obs_data_create()};
+	obs_data_set_int(white.get(), "color", 0xFFFFFFFF);
+	obs_data_set_int(white.get(), "width", 1920);
+	obs_data_set_int(white.get(), "height", 1080);
+	SourceRef background{obs_source_create("color_source", "Seam Background", white.get(), nullptr)};
+	require(background && obs_scene_add(scene, background.get()), "white background added");
+
+	QImage artwork(1000, 600, QImage::Format_ARGB32);
+	for (int y = 0; y < artwork.height(); ++y)
+		for (int x = 0; x < artwork.width(); ++x) {
+			const int inside = std::min({x - 100, 949 - x, y - 120, 539 - y});
+			artwork.setPixel(x, y, qRgba(20, 20, 20, inside > 0 ? 0 : inside == 0 ? 150 : 255));
+		}
+	const auto artworkPath = resultDirectory() + "/seam-frame.png";
+	require(artwork.save(artworkPath), "antialiased frame written");
+	auto *content = image(scene, "Seam Content", "solid-640x480.png");
+	auto *frame = image(scene, "Seam Frame", "frame-1000x600.png");
+	auto *frameSource = obs_sceneitem_get_source(frame);
+	DataRef artworkSettings{obs_data_create()};
+	obs_data_set_string(artworkSettings.get(), "file", artworkPath.toUtf8().constData());
+	obs_source_update(frameSource, artworkSettings.get());
+	settle(150);
+
+	auto *dialog = editor(panel, "addLink");
+	choose(find<QComboBox>(dialog, "contentEndpoint"), "Seam Content");
+	choose(find<QComboBox>(dialog, "frameEndpoint"), "Seam Frame");
+	find<QPushButton>(dialog, "detectAperture")->click();
+	applyEditor(dialog);
+
+	const auto link = config(*at, content, frame);
+	const auto brightPixels = [&](double overlap, double thickness) {
+		auto *edit = editor(panel, "editLink");
+		find<QDoubleSpinBox>(edit, "contentOverlap")->setValue(overlap);
+		find<QDoubleSpinBox>(edit, "borderScale")->setValue(thickness);
+		applyEditor(edit);
+		int bright = 0;
+		int step = 0;
+		for (const float scale : {.37f, .5284f, .79f}) {
+			transform(content, 500.5f + static_cast<float>(step), 300.25f, scale, scale * 1.1f,
+				  step == 2 ? 9.f : 0.f, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+			++step;
+			settle(120);
+			const auto rendered = renderScene(at->source.get());
+			const auto outer = inspect(&*at, link)[1].pose;
+			for (int y = 0; y < rendered.height(); ++y)
+				for (int x = 0; x < rendered.width(); ++x) {
+					const Vec2 local = Vec2{x + .5, y + .5} - outer.origin;
+					const double u = local.x * outer.xAxis.x + local.y * outer.xAxis.y;
+					const double v = local.x * outer.yAxis.x + local.y * outer.yAxis.y;
+					if (std::min({u, v, outer.width - u, outer.height - v}) < 3)
+						continue;
+					const auto pixel = rendered.pixel(x, y);
+					bright += std::min({qRed(pixel), qGreen(pixel), qBlue(pixel)}) > 70;
+				}
+		}
+		report(QString("Seam overlap=%1 thickness=%2% brightPixels=%3").arg(overlap).arg(thickness).arg(bright));
+		return bright;
+	};
+	require(brightPixels(0, 100) > 0, "exact fit exposes the background, so the check can fail");
+	require(brightPixels(defaultOverlap, 100) == 0, "default overlap hides the background");
+	require(brightPixels(defaultOverlap, 60) == 0, "default overlap hides the background with a managed border");
+
+	SourceRef filter{obs_source_get_filter_by_name(frameSource, "Source Link Border")};
+	require(filter != nullptr, "managed border filter attached");
+	std::atomic<int> updates{};
+	const auto counted = [](void *opaque, calldata_t *) {
+		++*static_cast<std::atomic<int> *>(opaque);
+	};
+	auto *signals_ = obs_source_get_signal_handler(filter.get());
+	signal_handler_connect(signals_, "update", counted, &updates);
+	settle(800);
+	signal_handler_disconnect(signals_, "update", counted, &updates);
+	report(QString("Idle border filter updates in 800 ms: %1").arg(updates.load()));
+	require(updates == 0, "idle links leave the border filter alone");
+}
+
+// Drives the Quick placement controls. The fixture frame is opaque to its outer edge, so
+// the visible pair bounds equal the frame box.
+void runPlacement(QWidget *panel)
+{
+	const auto name = ("Source Link Placement " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
+	require(obs_frontend_add_scene_collection(name.constData()), "fresh placement collection created");
+	settle();
+	auto scenes = frontendScenes();
+	const auto at = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
+	require(at != scenes.end(), "placement scene resolves");
+	auto *scene = obs_scene_from_source(at->source.get());
+	auto *content = image(scene, "Placed Content", "content-1920x1080.png");
+	auto *frame = image(scene, "Placed Frame", "frame-1000x600.png");
+	transform(content, 700, 400, .25f, .25f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
+	settle();
+	addLink(panel, "Placed Content", "Placed Frame");
+
+	auto *pad = find<QWidget>(panel, "placementPad");
+	auto *width = find<QSpinBox>(panel, "placementWidthSpin");
+	auto *height = find<QSpinBox>(panel, "placementHeightSpin");
+	auto *lock = find<QCheckBox>(panel, "placementLockRatio");
+	auto *margin = find<QSpinBox>(panel, "placementMargin");
+	auto link = config(*at, content, frame);
+	const Vec2 frameSource{1000, 600};
+	const auto press = [pad](Qt::Key key) {
+		QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
+		QCoreApplication::sendEvent(pad, &event);
+	};
+	const auto check = [&](Vec2 corner, bool farCorner, const char *text) {
+		settle(320);
+		const auto pair = inspect(&*at, link);
+		const auto at3 = corners(pair[1].pose)[farCorner ? 3 : 0];
+		require(std::hypot(at3.x - corner.x, at3.y - corner.y) < 1, text);
+		const auto expected = solve(link, Endpoint::Frame, pair[1].pose, frameSource);
+		require(expected && samePose(pair[0].pose, *expected, 1.0), "placed pair stays aligned");
+		require(find<QTreeWidget>(panel, "sourceLinkTable")->topLevelItem(0)->text(4) == "Active",
+			"placed link stays active");
+		return pair[1].pose;
+	};
+	for (const int direction : {0, 1, 2}) {
+		auto *dialog = editor(panel, "editLink");
+		find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(direction);
+		applyEditor(dialog);
+		margin->setValue(0);
+		lock->setChecked(true);
+		press(Qt::Key_Home);
+		const auto before = check({0, 0}, false, "Home places the pair top-left");
+		press(Qt::Key_End);
+		check({1920, 1080}, true, "End places the pair bottom-right");
+		width->setValue(50);
+		const auto uniform = check({1920, 1080}, true, "uniform resize stays pinned");
+		// Fit targets the limiting axis exactly. The constant overlap leaves the other axis
+		// slightly off proportion, well below the control's 1% (19 px) step.
+		require(std::abs(uniform.width - 960) < 5 && width->value() == 50,
+			"uniform resize reaches the requested width");
+		if (!link.preserveCorners)
+			require(std::abs(uniform.width / uniform.height - before.width / before.height) < .05,
+				"uniform resize keeps the ratio");
+		lock->setChecked(false);
+		link.preserveCorners = true;
+		height->setValue(70);
+		const auto free = check({1920, 1080}, true, "independent resize stays pinned");
+		require(std::abs(free.height - 756) < 1.5 && std::abs(free.width - 960) < 10,
+			"independent resize reaches the requested size");
+		margin->setValue(40);
+		press(Qt::Key_Home);
+		check({40, 40}, false, "margin offsets the pair");
+	}
+	report("Quick placement, uniform and independent resize and margin passed in all directions");
+}
+
+void dockSizes(QDockWidget *dock)
+{
+	const auto screenshot = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_SCREENSHOT");
+	dock->setFloating(true);
+	dock->show();
+	for (const QSize size : {QSize(250, 260), QSize(330, 620), QSize(760, 900), QSize(474, 620)}) {
+		dock->resize(size);
+		settle(80);
+		require(dock->size() == size, "dock accepts compact and large sizes");
+		if (!screenshot.isEmpty())
+			require(dock->grab().save(
+					QString(screenshot)
+						.replace(".png",
+							 QString("-%1x%2.png").arg(size.width()).arg(size.height()))),
+				"dock screenshot saved");
+	}
+	report("Dock resized between 250x260 and 760x900");
+}
+
 void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
 {
 	const auto runId = QString::number(QDateTime::currentMSecsSinceEpoch());
@@ -365,6 +569,7 @@ void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
 	auto *content = image(scene, "Probe Content", "content-1920x1080.png");
 	auto *frame = image(scene, "Probe Frame", "frame-1000x600.png");
 	auto link = config(*at, content, frame);
+	link.overlap = 0; // Capture keeps the placement exactly as it is.
 	transform(frame, 370, 300, .6f, .65f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
 	nativeGeometry(*at, link, content);
 	settle();
@@ -397,21 +602,7 @@ void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
 				return expected && samePose(pair[0].pose, *expected, 1.0);
 			}),
 			"render fixture aligned");
-		const auto directory = QFileInfo(recorded).absolutePath().toUtf8();
-		config_set_string(obs_frontend_get_profile_config(), "SimpleOutput", "FilePath", directory.constData());
-		obs_frontend_take_source_screenshot(at->source.get());
-		QImage rendered;
-		require(wait(
-				[&] {
-					auto *last = obs_frontend_get_last_screenshot();
-					if (last) {
-						rendered.load(QString::fromUtf8(last));
-						bfree(last);
-					}
-					return !rendered.isNull();
-				},
-				2500),
-			"OBS rendered screenshot received");
+		const auto rendered = renderScene(at->source.get());
 		require(rendered.save(recorded), "rendered scene captured");
 		report(QString("Rendered preview fixture %1 Ã— %2").arg(rendered.width()).arg(rendered.height()));
 	}
@@ -489,12 +680,7 @@ void runFull(QMainWindow *window, QDockWidget *dock, QWidget *panel)
 	obs_source_set_name(obs_sceneitem_get_source(content), "Probe Renamed Content");
 	require(wait([&] { return table->topLevelItem(0)->text(1) == "Probe Renamed Content"; }),
 		"rename refreshes UI");
-	dock->resize(474, 330);
-	dock->show();
-	settle();
-	const auto screenshot = qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_SCREENSHOT");
-	if (!screenshot.isEmpty())
-		require(dock->grab().save(screenshot), "dock screenshot saved");
+	dockSizes(dock);
 	report("Dock create/capture/edit, all directions, fixed margins, lock, bounds recovery and rename passed");
 
 	std::unique_ptr<obs_scene_t, decltype(&obs_scene_release)> secondary{obs_scene_create("Probe Secondary Scene"),
@@ -701,6 +887,10 @@ void run()
 		auto *panel = dock->widget();
 		if (mode == "full")
 			runFull(window, dock, panel);
+		if (mode == "placement")
+			runPlacement(panel);
+		if (mode == "seam")
+			runSeam(panel);
 		if (mode == "stress")
 			runStress(panel);
 		if (mode == "restore") {
