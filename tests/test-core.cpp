@@ -3,10 +3,12 @@
 #include "core/geometry.hpp"
 #include "core/link-manager.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
 #include <random>
+#include <vector>
 
 using namespace sl;
 
