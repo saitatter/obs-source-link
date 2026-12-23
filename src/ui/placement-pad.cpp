@@ -34,15 +34,21 @@ PlacementPad::PlacementPad(std::function<void(Vec2)> onPlace, std::function<void
 	  onWheelScale_(std::move(onWheelScale))
 {
 	setMouseTracking(true);
+	setEnabled(false);
 	setFocusPolicy(Qt::StrongFocus);
-	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	setMinimumHeight(88);
-	setMaximumHeight(124);
+	// Start at the minimum height and grow with the dock, up to the canvas aspect ratio.
+	setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+	setMinimumHeight(minimumSizeHint().height());
 }
 
 void PlacementPad::setPlacement(std::optional<PlacementInfo> info)
 {
+	if (info_ == info)
+		return;
 	info_ = info;
+	setEnabled(info_.has_value());
+	setCursor(info_ ? Qt::PointingHandCursor : Qt::ArrowCursor);
+	limitHeight();
 	update();
 }
 
@@ -66,13 +72,29 @@ QSize PlacementPad::sizeHint() const
 
 QSize PlacementPad::minimumSizeHint() const
 {
-	return {128, 84};
+	return {96, 84};
+}
+
+double PlacementPad::canvasAspect() const
+{
+	return info_ && info_->canvas.y > 0.0 ? std::clamp(info_->canvas.x / info_->canvas.y, 0.5, 2.4) : 16.0 / 9.0;
+}
+
+void PlacementPad::limitHeight()
+{
+	const auto fitted = static_cast<int>(std::ceil((width() - 2.0 * padInset) / canvasAspect() + 2.0 * padInset));
+	setMaximumHeight(std::max(minimumHeight(), fitted));
+}
+
+void PlacementPad::resizeEvent(QResizeEvent *event)
+{
+	QWidget::resizeEvent(event);
+	limitHeight();
 }
 
 QRectF PlacementPad::canvasRect() const
 {
-	const double aspect = info_ && info_->canvas.y > 0.0 ? std::clamp(info_->canvas.x / info_->canvas.y, 0.5, 2.4)
-							     : 16.0 / 9.0;
+	const double aspect = canvasAspect();
 	const double availW = std::max(16.0, width() - 2.0 * padInset);
 	const double availH = std::max(16.0, height() - 2.0 * padInset);
 	double w = availW;

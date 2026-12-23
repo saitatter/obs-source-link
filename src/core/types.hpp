@@ -10,12 +10,14 @@ namespace sl {
 
 struct Vec2 {
 	double x{}, y{};
+	bool operator==(const Vec2 &) const = default;
 };
 
 struct Bounds {
 	double minX{}, minY{}, maxX{}, maxY{};
 	double width() const { return maxX - minX; }
 	double height() const { return maxY - minY; }
+	bool operator==(const Bounds &) const = default;
 };
 
 struct Pose {

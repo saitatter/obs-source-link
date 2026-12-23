@@ -24,6 +24,7 @@ public:
 	QSize minimumSizeHint() const override;
 
 protected:
+	void resizeEvent(QResizeEvent *event) override;
 	void paintEvent(QPaintEvent *event) override;
 	void mousePressEvent(QMouseEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
@@ -33,6 +34,8 @@ protected:
 	void wheelEvent(QWheelEvent *event) override;
 
 private:
+	double canvasAspect() const;
+	void limitHeight();
 	QRectF canvasRect() const;
 	QRectF safeRect(const QRectF &canvas) const;
 	Vec2 anchorForPoint(const QPointF &point, bool disableSnap) const;

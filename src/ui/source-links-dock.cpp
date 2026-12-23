@@ -12,12 +12,15 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
@@ -73,13 +76,21 @@ QString itemName(const LinkConfig &config, std::size_t index, const std::vector<
 SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(controller)
 {
 	setObjectName("sourceLinksPanel");
-	auto *layout = new QVBoxLayout(this);
+	// Scrolling lets the dock shrink below the height of its controls.
+	auto *outer = new QVBoxLayout(this);
+	outer->setContentsMargins(0, 0, 0, 0);
+	scroll_ = new QScrollArea;
+	scroll_->setObjectName("sourceLinkScroll");
+	scroll_->setFrameShape(QFrame::NoFrame);
+	scroll_->setWidgetResizable(true);
+	auto *contents = new QWidget;
+	auto *layout = new QVBoxLayout(contents);
 	auto *sceneRow = new QHBoxLayout;
 	auto *sceneLabel = new QLabel(label("Dock.Scene"));
 	scenes_ = new QComboBox;
 	scenes_->setObjectName("sourceLinkScenes");
 	scenes_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	scenes_->setMinimumContentsLength(10);
+	scenes_->setMinimumContentsLength(6);
 	sceneLabel->setBuddy(scenes_);
 	sceneRow->addWidget(sceneLabel);
 	sceneRow->addWidget(scenes_, 1);
@@ -116,7 +127,8 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	header->resizeSection(4, 110);
 	table_->headerItem()->setTextAlignment(0, Qt::AlignCenter);
 	table_->headerItem()->setTextAlignment(3, Qt::AlignCenter);
-	table_->setMinimumHeight(105);
+	table_->setMinimumHeight(76);
+	table_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
 	layout->addWidget(table_, 1);
 	detail_ = new QLabel;
 	detail_->setWordWrap(true);
@@ -127,7 +139,7 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	feedback_->hide();
 	layout->addWidget(feedback_);
 
-	auto *buttons = new QGridLayout;
+	buttons_ = new QGridLayout;
 	add_ = new QPushButton(label("Dock.Add"));
 	add_->setObjectName("addLink");
 	addSelection_ = new QPushButton(label("Dock.AddFromSelection"));
@@ -139,14 +151,7 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	pause_ = new QPushButton(label("Dock.PauseAll"));
 	pause_->setToolTip(label("Dock.PauseTooltip"));
 	sync_ = new QPushButton(label("Dock.Sync"));
-	buttons->addWidget(add_, 0, 0);
-	buttons->addWidget(addSelection_, 0, 1);
-	buttons->addWidget(edit_, 1, 0);
-	buttons->addWidget(duplicate_, 1, 1);
-	buttons->addWidget(remove_, 2, 0);
-	buttons->addWidget(sync_, 2, 1);
-	buttons->addWidget(pause_, 3, 0, 1, 2);
-	layout->addLayout(buttons);
+	layout->addLayout(buttons_);
 
 	placementToggle_ = new QToolButton;
 	placementToggle_->setObjectName("placementToggle");
@@ -156,7 +161,15 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	placementToggle_->setCheckable(true);
 	placementToggle_->setChecked(true);
 	placementToggle_->setAutoRaise(true);
-	layout->addWidget(placementToggle_);
+	lockRatio_ = new QCheckBox(label("Placement.LockRatio"));
+	lockRatio_->setObjectName("placementLockRatio");
+	lockRatio_->setChecked(true);
+	lockRatio_->setToolTip(label("Placement.LockRatioTooltip"));
+	auto *placementHeader = new QHBoxLayout;
+	placementHeader->addWidget(placementToggle_);
+	placementHeader->addStretch(1);
+	placementHeader->addWidget(lockRatio_);
+	layout->addLayout(placementHeader);
 
 	placementPanel_ = new QWidget;
 	auto *placementLayout = new QVBoxLayout(placementPanel_);
@@ -175,7 +188,7 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	placementPad_->setObjectName("placementPad");
 	placementPad_->setAccessibleName(label("Placement.Title"));
 	placementPad_->setToolTip(label("Placement.Tooltip"));
-	placementLayout->addWidget(placementPad_);
+	placementLayout->addWidget(placementPad_, 1);
 
 	auto *sizeGrid = new QGridLayout;
 	sizeGrid->setContentsMargins(0, 0, 0, 0);
@@ -207,15 +220,9 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	heightSpin_->setToolTip(label("Placement.SizeTooltip"));
 	heightLabel->setBuddy(heightSpin_);
 
-	lockRatio_ = new QCheckBox(label("Placement.LockRatio"));
-	lockRatio_->setObjectName("placementLockRatio");
-	lockRatio_->setChecked(true);
-	lockRatio_->setToolTip(label("Placement.LockRatioTooltip"));
-
 	sizeGrid->addWidget(widthLabel, 0, 0);
 	sizeGrid->addWidget(widthSlider_, 0, 1);
 	sizeGrid->addWidget(widthSpin_, 0, 2);
-	sizeGrid->addWidget(lockRatio_, 0, 3, 2, 1, Qt::AlignVCenter);
 	sizeGrid->addWidget(heightLabel, 1, 0);
 	sizeGrid->addWidget(heightSlider_, 1, 1);
 	sizeGrid->addWidget(heightSpin_, 1, 2);
@@ -233,16 +240,30 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	marginLabel->setBuddy(margin_);
 	placementPos_ = new QLabel;
 	placementPos_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	placementPos_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	placementRow->addWidget(marginLabel);
 	placementRow->addWidget(margin_);
-	placementRow->addStretch(1);
-	placementRow->addWidget(placementPos_);
+	placementRow->addWidget(placementPos_, 1);
 	placementLayout->addLayout(placementRow);
-	layout->addWidget(placementPanel_);
+	layout->addWidget(placementPanel_, 1);
+	scroll_->setWidget(contents);
+	contents->setAutoFillBackground(false);
+	scroll_->viewport()->setAutoFillBackground(false);
+	outer->addWidget(scroll_);
+
+	for (auto *control : std::initializer_list<QWidget *>{scenes_, placementPad_, widthSlider_, widthSpin_,
+							      heightSlider_, heightSpin_, margin_}) {
+		control->setFocusPolicy(Qt::StrongFocus);
+		control->installEventFilter(this);
+	}
+	scroll_->viewport()->installEventFilter(this);
+	arrangeButtons();
 
 	connect(placementToggle_, &QToolButton::toggled, this, [this](bool expanded) {
 		placementToggle_->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
 		placementPanel_->setVisible(expanded);
+		lockRatio_->setVisible(expanded);
+		refreshPlacement();
 	});
 	auto beginDrag = [this] {
 		resizeAnchor_ = placementPad_->currentAnchor().value_or(Vec2{0.5, 0.5});
@@ -293,6 +314,50 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 		feedback({});
 	});
 	connect(sync_, &QPushButton::clicked, this, [this] { command(selectedLink(), true, true); });
+}
+
+bool SourceLinksDock::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == scroll_->viewport()) {
+		if (event->type() == QEvent::Resize)
+			arrangeButtons();
+		return false;
+	}
+	// Scrolling the dock must not resize the pair or switch scenes under the cursor.
+	if (event->type() == QEvent::Wheel && scroll_->verticalScrollBar()->maximum() > 0 &&
+	    !static_cast<QWidget *>(watched)->hasFocus()) {
+		event->ignore();
+		return true;
+	}
+	return QWidget::eventFilter(watched, event);
+}
+
+void SourceLinksDock::showEvent(QShowEvent *event)
+{
+	QWidget::showEvent(event);
+	refreshPlacement();
+}
+
+void SourceLinksDock::arrangeButtons()
+{
+	const std::array buttons{add_, addSelection_, edit_, duplicate_, remove_, sync_, pause_};
+	int widest = 1;
+	for (const auto *button : buttons)
+		widest = std::max(widest, button->sizeHint().width());
+	const int spacing = std::max(0, buttons_->horizontalSpacing());
+	const auto margins = scroll_->widget()->layout()->contentsMargins();
+	const int available = scroll_->viewport()->width() - margins.left() - margins.right();
+	const int columns = std::clamp((available + spacing) / (widest + spacing), 1, 4);
+	if (columns == buttonColumns_)
+		return;
+	buttonColumns_ = columns;
+	const int count = static_cast<int>(buttons.size());
+	for (int i = 0; i < count; ++i) {
+		const int column = i % columns;
+		buttons_->addWidget(buttons[i], i / columns, column, 1, i + 1 == count ? columns - column : 1);
+	}
+	for (int column = 0; column < 4; ++column)
+		buttons_->setColumnStretch(column, column < columns ? 1 : 0);
 }
 
 std::string SourceLinksDock::selectedLink() const
@@ -384,11 +449,12 @@ void SourceLinksDock::selectionChanged()
 
 void SourceLinksDock::refreshPlacement()
 {
+	// The watchdog calls this several times per second. Skip the geometry work while unseen.
+	if (!isVisible() || placementPanel_->isHidden())
+		return;
 	const auto id = selectedLink();
 	const auto info = !id.empty() && controller_.editable() ? controller_.placementInfo(id) : std::nullopt;
 	placementPad_->setPlacement(info);
-	placementPad_->setEnabled(info.has_value());
-	placementPad_->setCursor(info.has_value() ? Qt::PointingHandCursor : Qt::ArrowCursor);
 	const bool usable = info.has_value();
 	widthSlider_->setEnabled(usable);
 	widthSpin_->setEnabled(usable);

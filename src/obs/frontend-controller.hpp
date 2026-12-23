@@ -17,6 +17,7 @@ class SourceLinksDock;
 struct PlacementInfo {
 	Vec2 canvas{};
 	Bounds bounds{};
+	bool operator==(const PlacementInfo &) const = default;
 };
 
 class FrontendController final : public QObject {

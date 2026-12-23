@@ -3,12 +3,15 @@
 
 #include "core/types.hpp"
 #include <QWidget>
+#include <array>
 #include <optional>
 
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QGridLayout;
 class QPushButton;
+class QScrollArea;
 class QSlider;
 class QSpinBox;
 class QToolButton;
@@ -25,7 +28,12 @@ public:
 	void refresh();
 	void refreshPlacement();
 
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override;
+	void showEvent(QShowEvent *event) override;
+
 private:
+	void arrangeButtons();
 	std::string selectedLink() const;
 	void selectionChanged();
 	void openEditor(bool add, bool duplicate = false);
@@ -38,6 +46,9 @@ private:
 	void feedback(const QString &message);
 
 	FrontendController &controller_;
+	QScrollArea *scroll_;
+	QGridLayout *buttons_;
+	int buttonColumns_{};
 	QComboBox *scenes_;
 	QTreeWidget *table_;
 	QLabel *help_, *detail_, *feedback_, *placementPos_;
