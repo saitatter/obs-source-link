@@ -19,6 +19,7 @@ namespace sl {
 namespace {
 
 constexpr auto dockId = "obs-source-link.dock";
+constexpr qint64 imageRecheckMs = 2000;
 constexpr int resizeIterations = 12;
 
 QString configError(ConfigError error)
@@ -304,6 +305,10 @@ std::optional<Insets> FrontendController::frameOuterInsets(const LinkConfig &con
 	if (path.empty())
 		return {};
 	auto &cached = outerInsetsCache_[path];
+	const auto now = clock_.elapsed();
+	if (cached.checkedMs && now - *cached.checkedMs < imageRecheckMs)
+		return cached.insets;
+	cached.checkedMs = now;
 	const QFileInfo file(QString::fromStdString(path));
 	const auto mtime = file.isFile() ? file.lastModified().toMSecsSinceEpoch() : 0;
 	const auto size = file.isFile() ? file.size() : 0;

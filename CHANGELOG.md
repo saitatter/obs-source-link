@@ -11,6 +11,10 @@
 
 - Fixed a thin line of background showing between the content and the inner edge of the frame. Existing Aperture links pick up the default overlap automatically.
 
+### Refactors
+
+- Reduced idle work: unchanged border filters are no longer updated.
+
 ## 0.2.0
 
 ### Features

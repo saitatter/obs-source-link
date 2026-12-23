@@ -90,6 +90,7 @@ private:
 	void logStats();
 
 	struct OuterInsetsCache {
+		std::optional<qint64> checkedMs;
 		qint64 mtimeMs{};
 		qint64 fileSize{};
 		std::optional<Insets> insets;

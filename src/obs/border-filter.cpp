@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "border-filter.hpp"
+#include "collection-storage.hpp"
 #include "core/geometry.hpp"
 
 #include <obs-module.h>
 #include <graphics/vec4.h>
 #include <plugin-support.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <utility>
 
 namespace sl {
 namespace {
@@ -99,6 +103,16 @@ bool needsFilter(const LinkConfig &config, bool active, Insets dst)
 	       (ap.left > 0 || ap.top > 0 || ap.right > 0 || ap.bottom > 0);
 }
 
+using FilterSettings = std::array<std::pair<const char *, double>, 8>;
+
+bool matches(obs_source_t *filter, const FilterSettings &wanted)
+{
+	DataRef current{obs_source_get_settings(filter)};
+	return std::ranges::all_of(wanted, [&current](const auto &entry) {
+		return std::abs(obs_data_get_double(current.get(), entry.first) - entry.second) <= 1e-7;
+	});
+}
+
 SourceRef resolveFrameSource(const SceneEntry *entry, const LinkConfig &config)
 {
 	if (!entry || entry->uuid != config.items[1].placement.sceneUuid || obs_source_removed(entry->source.get()))
@@ -153,24 +167,25 @@ void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool ac
 		return;
 	}
 
-	obs_data_t *settings = obs_data_create();
-	obs_data_set_double(settings, "src_left", config.aperture.left);
-	obs_data_set_double(settings, "src_top", config.aperture.top);
-	obs_data_set_double(settings, "src_right", config.aperture.right);
-	obs_data_set_double(settings, "src_bottom", config.aperture.bottom);
-	obs_data_set_double(settings, "dst_left", dst.left);
-	obs_data_set_double(settings, "dst_top", dst.top);
-	obs_data_set_double(settings, "dst_right", dst.right);
-	obs_data_set_double(settings, "dst_bottom", dst.bottom);
-
+	const auto &src = config.aperture;
+	const FilterSettings wanted{{{"src_left", src.left},
+				     {"src_top", src.top},
+				     {"src_right", src.right},
+				     {"src_bottom", src.bottom},
+				     {"dst_left", dst.left},
+				     {"dst_top", dst.top},
+				     {"dst_right", dst.right},
+				     {"dst_bottom", dst.bottom}}};
+	if (existing && matches(existing.get(), wanted))
+		return;
+	DataRef settings{obs_data_create()};
+	for (const auto &[key, value] : wanted)
+		obs_data_set_double(settings.get(), key, value);
 	if (existing) {
-		obs_source_update(existing.get(), settings);
-	} else {
-		SourceRef created{obs_source_create_private(filterId, filterName, settings)};
-		if (created)
-			obs_source_filter_add(frame.get(), created.get());
+		obs_source_update(existing.get(), settings.get());
+	} else if (SourceRef created{obs_source_create_private(filterId, filterName, settings.get())}) {
+		obs_source_filter_add(frame.get(), created.get());
 	}
-	obs_data_release(settings);
 }
 
 } // namespace sl
