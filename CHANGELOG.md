@@ -19,6 +19,10 @@
 - Reduced idle work: unchanged border filters are no longer updated, a hidden dock skips placement updates, and checking a frame no longer locks its scene.
 - Image frames with a managed border are drawn directly instead of through an intermediate texture.
 
+### Docs
+
+- Reorganized the README around a quick start and examples rendered by OBS for every setting.
+
 ## 0.2.0
 
 ### Features
