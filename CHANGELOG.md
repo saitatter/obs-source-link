@@ -5,6 +5,11 @@
 ### Features
 
 - Added a collapsible **Quick placement** interactive 2D canvas pad in the Source Links dock to snap a linked pair to the 8 cardinal points or center, click and drag freely anywhere between them with an optional canvas edge margin (respecting opaque frame bounds), and resize uniformly or non-uniformly (**W**/**H** sliders with **Lock ratio**, smart cover-crop on Content, and crisp 9-slice border corners).
+- Added an **Edge overlap** setting in Aperture mode (default `1.5` canvas px) that controls how far the content extends under the border.
+
+### Fixes
+
+- Fixed a thin line of background showing between the content and the inner edge of the frame. Existing Aperture links pick up the default overlap automatically.
 
 ## 0.2.0
 

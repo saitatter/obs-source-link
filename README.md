@@ -77,12 +77,13 @@ You have two ways to open the link editor in **Docks -> Source Links**:
 Choose **Aperture** (recommended for PNG and animated overlays) and fill the four insets using any of these methods:
 
 - **Detect opening:** For image-backed frames (PNG with a transparent center), click **Detect opening** to automatically find the largest enclosed transparent opening and fill exact insets.
-- **Capture current placement:** Position and resize the content inside the frame by hand in the OBS preview (with matching rotations), then click **Capture current placement**.
+- **Capture current placement:** Position and resize the content inside the frame by hand in the OBS preview (with matching rotations), then click **Capture current placement**. This keeps the placement exactly as it is and sets **Edge overlap** to `0`.
 - **Manual entry:** Switch **Aperture units** between **Normalized** (`0..1`) and **Source pixels**, then type the four insets. For a 1000 x 600 frame with an opening from `(100, 120)` to `(950, 540)`, enter **100 left, 120 top, 50 right, 60 bottom** in source pixels (or **0.10, 0.20, 0.05, 0.10** normalized).
 
 ### 4. Adjust border thickness, direction, and visibility
 
 - Use **Border thickness** (`10%`-`400%`) to make a PNG or animated border thinner or thicker without changing the camera's size. When set to anything other than `100%`, OBS Source Link attaches a managed 9-slice GPU filter (`Source Link Border`) to the frame source and scales the outer frame to match.
+- **Edge overlap** (default `1.5` canvas px) extends the content slightly under the border so soft or rescaled opening edges do not show the background. Raise it if a thin line is still visible, for example with an enlarged frame, or use `0` for an exact fit.
 - Pick a **Direction** (`Content drives frame`, `Frame drives content`, or `Bidirectional`).
 - Optionally check **Sync visibility** so toggling the OBS eye icon hides or shows the paired item automatically.
 - Review the live predicted position, size, and angle in the preview area, then click **Apply**.
@@ -129,9 +130,10 @@ Choose **Aperture** (recommended for PNG and animated overlays) and fill the fou
 | **Aperture units** | Input display units for Aperture mode: `Normalized` (`0..1` fractions of frame size) or `Source pixels` (pixels of the uncropped frame source). |
 | **Left / Top / Right / Bottom inset** | Distance from each outer edge of Frame (B) to the inner opening (in Aperture mode) or canvas pixels outside Content (A) (in Fixed outer margins mode). |
 | **Border thickness** | Aperture mode only (`10%`-`400%`, default `100%`). Scales the frame's border thickness via a managed 9-slice GPU filter while keeping Content (A) the exact same size and corners undistorted. |
-| **Capture current placement** | Computes Aperture insets from the current canvas positions of Content (A) and Frame (B). Requires matching rotations and Content lying inside Frame. Resets Border thickness to `100%`. |
-| **Detect opening** | Image-backed frames only. Scans the frame image's alpha channel to find the largest enclosed transparent opening and fills exact Aperture insets. Resets Border thickness to `100%`. |
-| **Reset insets** | Resets all four insets to `0` (and Border thickness to `100%` in Aperture mode). |
+| **Edge overlap** | Aperture mode only (`0`-`50` canvas px, default `1.5`). Distance the content extends under each border side. Sides with a `0` inset stay flush. |
+| **Capture current placement** | Computes Aperture insets from the current canvas positions of Content (A) and Frame (B). Requires matching rotations and Content lying inside Frame. Resets Border thickness to `100%` and Edge overlap to `0`. |
+| **Detect opening** | Image-backed frames only. Scans the frame image's alpha channel to find the largest enclosed transparent opening and fills exact Aperture insets. Resets Border thickness to `100%` and Edge overlap to `1.5`. |
+| **Reset insets** | Resets all four insets to `0` (and Border thickness to `100%` and Edge overlap to `1.5` in Aperture mode). |
 | **Initial driver** | Used in `Bidirectional` mode to choose which item acts as the authority for the first alignment or on resume/sync. |
 | **Sync visibility** | When checked, toggling the OBS eye icon on the driver hides or shows the follower automatically. |
 

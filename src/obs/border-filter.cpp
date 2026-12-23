@@ -141,13 +141,12 @@ void registerBorderFilter()
 	obs_register_source(&info);
 }
 
-void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active, std::optional<Insets> dstOverride)
+void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active, Insets dst)
 {
 	SourceRef frame = resolveFrameSource(entry, config);
 	if (!frame)
 		return;
 	SourceRef existing{obs_source_get_filter_by_name(frame.get(), filterName)};
-	const auto dst = dstOverride.value_or(effectiveAperture(config.aperture, config.borderScale));
 	if (!needsFilter(config, active, dst)) {
 		if (existing)
 			obs_source_filter_remove(frame.get(), existing.get());

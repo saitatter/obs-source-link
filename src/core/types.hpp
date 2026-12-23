@@ -54,6 +54,10 @@ struct ItemKey {
 	bool operator==(const ItemKey &) const = default;
 };
 
+// Canvas pixels of Content hidden under each border side. Antialiased opening edges
+// and frame rescaling blend roughly one canvas pixel, which would show the background.
+inline constexpr double defaultOverlap = 1.5;
+
 struct LinkConfig {
 	std::string id;
 	std::array<ItemKey, 2> items;
@@ -61,6 +65,7 @@ struct LinkConfig {
 	Mode mode{Mode::Aperture};
 	Insets aperture{}, margins{};
 	double borderScale{1.0};
+	double overlap{defaultOverlap};
 	bool preserveCorners{false};
 	bool enabled{true};
 	bool syncVisibility{false};

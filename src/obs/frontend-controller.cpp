@@ -40,6 +40,34 @@ QString decimal(double number)
 	return QString::number(number, 'f', 2);
 }
 
+struct AlphaImage {
+	std::vector<uint8_t> bytes;
+	uint32_t width{}, height{};
+};
+
+std::optional<AlphaImage> loadAlpha(const QString &path)
+{
+	const QImage loaded(path);
+	if (loaded.isNull() || !loaded.hasAlphaChannel())
+		return {};
+	const QImage alpha = loaded.convertToFormat(QImage::Format_Alpha8);
+	AlphaImage result{{}, static_cast<uint32_t>(alpha.width()), static_cast<uint32_t>(alpha.height())};
+	result.bytes.reserve(static_cast<std::size_t>(result.width) * result.height);
+	for (int y = 0; y < alpha.height(); ++y)
+		result.bytes.insert(result.bytes.end(), alpha.constScanLine(y), alpha.constScanLine(y) + alpha.width());
+	return result;
+}
+
+Vec2 sourceSize(const Snapshot &snapshot)
+{
+	return {static_cast<double>(snapshot.width), static_cast<double>(snapshot.height)};
+}
+
+bool bothActive(const Snapshots &pair)
+{
+	return pair[0].status == Status::Active && pair[1].status == Status::Active;
+}
+
 } // namespace
 
 FrontendController::FrontendController() : observer_(*this, [this] { drain(); })
@@ -131,8 +159,9 @@ void FrontendController::suspend()
 	verification_.stop();
 	observer_.stop();
 	for (const auto &[id, link] : links_.links())
-		syncBorderFilter(scene(link.config.items[1].placement.sceneUuid), link.config, false);
+		syncBorderFilter(scene(link.config.items[1].placement.sceneUuid), link.config, false, {});
 	scenes_.clear();
+	outerInsetsCache_.clear();
 	manual_.clear();
 	selected_.clear();
 	logStats();
@@ -233,16 +262,18 @@ std::optional<LinkConfig> FrontendController::draftFromSelection() const
 	LinkConfig config;
 	config.items = {picked[0], picked[1]};
 	const auto pair = inspect(current, config);
-	if (pair[0].status == Status::Active && pair[1].status == Status::Active) {
+	if (bothActive(pair)) {
 		if (const auto insets = capture(pair[0].pose, pair[1].pose);
 		    insets && apertureFitsSource(*insets, pair[1].width, pair[1].height)) {
 			config.aperture = *insets;
+			config.overlap = 0;
 			return config;
 		}
 		if (const auto insets = capture(pair[1].pose, pair[0].pose);
 		    insets && apertureFitsSource(*insets, pair[0].width, pair[0].height)) {
 			std::swap(config.items[0], config.items[1]);
 			config.aperture = *insets;
+			config.overlap = 0;
 			return config;
 		}
 	}
@@ -252,6 +283,13 @@ std::optional<LinkConfig> FrontendController::draftFromSelection() const
 std::string FrontendController::frameImagePath(const LinkConfig &config) const
 {
 	return itemImagePath(scene(config.items[1].placement.sceneUuid), config, Endpoint::Frame);
+}
+
+std::optional<Insets> FrontendController::detectOpening(const LinkConfig &config) const
+{
+	const auto path = frameImagePath(config);
+	const auto image = path.empty() ? std::nullopt : loadAlpha(QString::fromStdString(path));
+	return image ? detectTransparentAperture(image->bytes.data(), image->width, image->height) : std::nullopt;
 }
 
 Snapshots FrontendController::snapshots(const LinkConfig &config) const
@@ -264,47 +302,29 @@ std::optional<Insets> FrontendController::frameOuterInsets(const LinkConfig &con
 	const auto path = frameImagePath(config);
 	if (path.empty())
 		return {};
-	const QFileInfo fi(QString::fromStdString(path));
-	if (!fi.exists() || !fi.isFile())
-		return {};
-	const qint64 mtime = fi.lastModified().toMSecsSinceEpoch();
-	const qint64 size = fi.size();
-	if (const auto it = outerInsetsCache_.find(path);
-	    it != outerInsetsCache_.end() && it->second.mtimeMs == mtime && it->second.fileSize == size)
-		return it->second.insets;
-
-	std::optional<Insets> detected;
-	const QImage loaded(fi.filePath());
-	if (!loaded.isNull() && loaded.width() > 0 && loaded.height() > 0 && loaded.hasAlphaChannel()) {
-		const QImage alpha = loaded.convertToFormat(QImage::Format_Alpha8);
-		std::vector<uint8_t> bytes(static_cast<std::size_t>(alpha.width()) * alpha.height());
-		for (int y = 0; y < alpha.height(); ++y)
-			std::copy_n(alpha.constScanLine(y), alpha.width(),
-				    bytes.data() + static_cast<std::size_t>(y) * alpha.width());
-		detected = detectOpaqueOuterInsets(bytes.data(), static_cast<uint32_t>(alpha.width()),
-						   static_cast<uint32_t>(alpha.height()));
-	}
-	outerInsetsCache_[path] = {mtime, size, detected};
-	return detected;
+	auto &cached = outerInsetsCache_[path];
+	const QFileInfo file(QString::fromStdString(path));
+	const auto mtime = file.isFile() ? file.lastModified().toMSecsSinceEpoch() : 0;
+	const auto size = file.isFile() ? file.size() : 0;
+	if (cached.mtimeMs == mtime && cached.fileSize == size)
+		return cached.insets;
+	cached.mtimeMs = mtime;
+	cached.fileSize = size;
+	const auto image = size ? loadAlpha(file.filePath()) : std::nullopt;
+	cached.insets = image ? detectOpaqueOuterInsets(image->bytes.data(), image->width, image->height)
+			      : std::nullopt;
+	return cached.insets;
 }
 
-Bounds FrontendController::pairVisualBounds(const LinkConfig &config, const Pose &content, const Pose &frame,
+Bounds FrontendController::pairVisualBounds(const LinkConfig &config, const std::array<Pose, 2> &poses,
 					    Vec2 frameSourceSize) const
 {
-	Pose visibleFrame = frame;
-	if (const auto outer = frameOuterInsets(config)) {
-		Insets effective = *outer;
-		if (config.mode == Mode::Aperture && !paused_ && config.enabled) {
-			const auto dst = config.preserveCorners && frameSourceSize.x >= minimumExtent &&
-							 frameSourceSize.y >= minimumExtent
-						 ? aspectAperture(config.aperture, config.borderScale, frameSourceSize,
-								  {content.width, content.height})
-						 : effectiveAperture(config.aperture, config.borderScale);
-			effective = mapOuterInsets(*outer, config.aperture, dst);
-		}
-		visibleFrame = insetPose(frame, effective);
-	}
-	return combinedBounds(content, visibleFrame);
+	auto outer = frameOuterInsets(config);
+	if (!outer)
+		return combinedBounds(poses[0], poses[1]);
+	if (config.mode == Mode::Aperture && !paused_ && config.enabled)
+		outer = mapOuterInsets(*outer, config.aperture, renderedAperture(config, poses[0], frameSourceSize));
+	return combinedBounds(poses[0], insetPose(poses[1], *outer));
 }
 
 std::optional<PlacementInfo> FrontendController::placementInfo(const std::string &id) const
@@ -314,10 +334,10 @@ std::optional<PlacementInfo> FrontendController::placementInfo(const std::string
 	if (at == links_.links().end() || !canvas)
 		return {};
 	const auto current = snapshots(at->second.config);
-	if (current[0].status != Status::Active || current[1].status != Status::Active)
+	if (!bothActive(current))
 		return {};
-	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
-	return PlacementInfo{*canvas, pairVisualBounds(at->second.config, current[0].pose, current[1].pose, frameSrc)};
+	return PlacementInfo{*canvas, pairVisualBounds(at->second.config, {current[0].pose, current[1].pose},
+						       sourceSize(current[1]))};
 }
 
 void FrontendController::selectScene(std::string sceneId)
@@ -445,41 +465,28 @@ void FrontendController::process(Link &link, const std::array<Observation, 2> &e
 
 void FrontendController::syncBorderFilters()
 {
-	std::map<std::string, const Link *> winners;
+	// A shared frame source has one filter. Prefer the edited scene, then links that need it.
+	const auto priority = [this](const LinkConfig &config) {
+		const bool scaled = !paused_ && config.enabled && config.mode == Mode::Aperture &&
+				    (std::abs(config.borderScale - 1.0) > 1e-4 || config.preserveCorners);
+		return std::pair{config.items[1].placement.sceneUuid == selected_, scaled};
+	};
+	std::map<std::string, const LinkConfig *> winners;
 	for (const auto &[id, link] : links_.links()) {
-		const auto &frame = link.config.items[1];
-		if (link.config.removed[1] || frame.sourceUuid.empty())
+		const auto &config = link.config;
+		if (config.removed[1])
 			continue;
-		const bool inSelected = frame.placement.sceneUuid == selected_;
-		const bool wantsFilter =
-			!paused_ && link.config.enabled && link.config.mode == Mode::Aperture &&
-			(std::abs(link.config.borderScale - 1.0) > 1e-4 || link.config.preserveCorners);
-		auto [it, inserted] = winners.emplace(frame.sourceUuid, &link);
-		if (inserted)
-			continue;
-		const bool prevInSelected = it->second->config.items[1].placement.sceneUuid == selected_;
-		const bool prevWants =
-			!paused_ && it->second->config.enabled && it->second->config.mode == Mode::Aperture &&
-			(std::abs(it->second->config.borderScale - 1.0) > 1e-4 || it->second->config.preserveCorners);
-		if (inSelected && !prevInSelected)
-			it->second = &link;
-		else if (inSelected == prevInSelected && wantsFilter && !prevWants)
-			it->second = &link;
+		const auto [at, inserted] = winners.emplace(config.items[1].sourceUuid, &config);
+		if (!inserted && priority(config) > priority(*at->second))
+			at->second = &config;
 	}
-	for (const auto &[sourceUuid, link] : winners) {
-		const auto *entry = scene(link->config.items[1].placement.sceneUuid);
-		std::optional<Insets> dstOverride;
-		if (!paused_ && link->config.enabled && link->config.mode == Mode::Aperture &&
-		    link->config.preserveCorners) {
-			const auto current = inspect(entry, link->config);
-			if (current[0].status == Status::Active && current[1].status == Status::Active) {
-				const Vec2 frameSrc{static_cast<double>(current[1].width),
-						    static_cast<double>(current[1].height)};
-				dstOverride = aspectAperture(link->config.aperture, link->config.borderScale, frameSrc,
-							     {current[0].pose.width, current[0].pose.height});
-			}
-		}
-		syncBorderFilter(entry, link->config, !paused_, dstOverride);
+	for (const auto &[sourceUuid, config] : winners) {
+		const auto *entry = scene(config->items[1].placement.sceneUuid);
+		auto dst = effectiveAperture(config->aperture, config->borderScale);
+		if (priority(*config).second && config->preserveCorners)
+			if (const auto current = inspect(entry, *config); bothActive(current))
+				dst = renderedAperture(*config, current[0].pose, sourceSize(current[1]));
+		syncBorderFilter(entry, *config, !paused_, dst);
 	}
 }
 
@@ -515,7 +522,7 @@ QString FrontendController::describe(const LinkConfig &config, bool &acceptable)
 		acceptable = status == Status::Waiting;
 		return statusDetail(status);
 	}
-	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
+	const auto frameSrc = sourceSize(current[1]);
 	const auto driver = initialAuthority(config);
 	const auto follower = other(driver);
 	const auto desired = solve(config, driver, current[index(driver)].pose, frameSrc);
@@ -548,7 +555,7 @@ QString FrontendController::saveLink(LinkConfig config)
 	if (const auto error = links_.put(std::move(config)); error != ConfigError::None)
 		return configError(error);
 	if (previous && previous->items[1] != links_.find(id)->config.items[1])
-		syncBorderFilter(scene(previous->items[1].placement.sceneUuid), *previous, false);
+		syncBorderFilter(scene(previous->items[1].placement.sceneUuid), *previous, false, {});
 	auto &link = *links_.find(id);
 	links_.reset(link, driver);
 	watch();
@@ -617,7 +624,7 @@ QString FrontendController::placeLink(const std::string &id, Vec2 normalizedAnch
 		basePoses[index(driver)] = current[index(driver)].pose;
 		basePoses[index(other(driver))] = *solved;
 	}
-	const auto bounds = pairVisualBounds(link->config, basePoses[0], basePoses[1], frameSrc);
+	const auto bounds = pairVisualBounds(link->config, {basePoses[0], basePoses[1]}, frameSrc);
 	const auto delta = placementDelta(bounds, *canvas, normalizedAnchor, margin);
 	if (!delta)
 		return label("Error.Geometry");
@@ -667,7 +674,7 @@ QString FrontendController::resizeLink(const std::string &id, double widthPercen
 		basePoses[index(other(driver))] = *solved;
 	}
 
-	const auto currentBounds = pairVisualBounds(link->config, basePoses[0], basePoses[1], frameSrc);
+	const auto currentBounds = pairVisualBounds(link->config, {basePoses[0], basePoses[1]}, frameSrc);
 	const auto factor = fitScaleFactor(currentBounds, *canvas, widthPercent, margin);
 	if (!factor)
 		return label("Error.Geometry");
@@ -686,7 +693,7 @@ QString FrontendController::resizeLink(const std::string &id, double widthPercen
 		scaled[1] = scalePose(basePoses[1], *factor);
 	}
 
-	const auto scaledBounds = pairVisualBounds(link->config, scaled[0], scaled[1], frameSrc);
+	const auto scaledBounds = pairVisualBounds(link->config, {scaled[0], scaled[1]}, frameSrc);
 	const auto delta = placementDelta(scaledBounds, *canvas, anchor, margin);
 	if (!delta)
 		return label("Error.Geometry");
@@ -746,7 +753,7 @@ QString FrontendController::resizeLinkNonUniform(const std::string &id, double w
 	const double targetW = (widthPercent / 100.0) * availW;
 	const double targetH = (heightPercent / 100.0) * availH;
 	for (int iter = 0; iter < 3; ++iter) {
-		const auto bounds = pairVisualBounds(effectiveConfig, poses[0], poses[1], frameSrc);
+		const auto bounds = pairVisualBounds(effectiveConfig, {poses[0], poses[1]}, frameSrc);
 		if (bounds.width() < minimumExtent || bounds.height() < minimumExtent)
 			return label("Error.Geometry");
 		const double fx = targetW / bounds.width();
@@ -764,7 +771,7 @@ QString FrontendController::resizeLinkNonUniform(const std::string &id, double w
 		}
 	}
 
-	const auto finalBounds = pairVisualBounds(effectiveConfig, poses[0], poses[1], frameSrc);
+	const auto finalBounds = pairVisualBounds(effectiveConfig, {poses[0], poses[1]}, frameSrc);
 	const auto delta = placementDelta(finalBounds, *canvas, anchor, margin);
 	if (!delta)
 		return label("Error.Geometry");
@@ -795,7 +802,7 @@ void FrontendController::removeLink(const std::string &id)
 	if (!editable())
 		return;
 	if (const auto *existing = links_.find(id))
-		syncBorderFilter(scene(existing->config.items[1].placement.sceneUuid), existing->config, false);
+		syncBorderFilter(scene(existing->config.items[1].placement.sceneUuid), existing->config, false, {});
 	links_.erase(id);
 	syncBorderFilters();
 	watch();

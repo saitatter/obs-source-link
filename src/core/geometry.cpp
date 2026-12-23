@@ -42,6 +42,70 @@ double anchorOffset(double extent, Align alignment)
 	return 0;
 }
 
+std::optional<Pose> checked(const Pose &pose)
+{
+	return validPose(pose) ? std::optional{pose} : std::nullopt;
+}
+
+// Moves each side outwards by canvas pixels, or inwards with a negative sign.
+Pose expandPose(const Pose &pose, Insets by, double sign)
+{
+	return {pose.origin - (pose.xAxis * by.left + pose.yAxis * by.top) * sign, pose.xAxis, pose.yAxis,
+		pose.width + sign * (by.left + by.right), pose.height + sign * (by.top + by.bottom)};
+}
+
+// A side without a border has nothing to hide the overlap under.
+Insets overlapInsets(const LinkConfig &link)
+{
+	const auto side = [&link](double inset) {
+		return inset > 0 ? link.overlap : 0.0;
+	};
+	const auto &ap = link.aperture;
+	return {side(ap.left), side(ap.top), side(ap.right), side(ap.bottom)};
+}
+
+bool preservesCorners(const LinkConfig &link, Vec2 frameSourceSize)
+{
+	return link.preserveCorners && frameSourceSize.x >= minimumExtent && frameSourceSize.y >= minimumExtent;
+}
+
+Insets openingAperture(const LinkConfig &link, const Pose &opening, Vec2 frameSourceSize)
+{
+	return preservesCorners(link, frameSourceSize)
+		       ? aspectAperture(link.aperture, link.borderScale, frameSourceSize,
+					{opening.width, opening.height})
+		       : effectiveAperture(link.aperture, link.borderScale);
+}
+
+// Inverse of openingAperture: finds the opening whose corner-preserving frame has this size.
+std::optional<Insets> frameDrivenAperture(const LinkConfig &link, const Pose &frame, Vec2 frameSourceSize)
+{
+	const auto &ap = link.aperture;
+	const double scale = link.borderScale;
+	if (!preservesCorners(link, frameSourceSize))
+		return effectiveAperture(ap, scale);
+	const double openW = 1.0 - ap.left - ap.right;
+	const double openH = 1.0 - ap.top - ap.bottom;
+	const double openSrcW = frameSourceSize.x * openW;
+	const double openSrcH = frameSourceSize.y * openH;
+	if (openSrcW < minimumExtent || openSrcH < minimumExtent)
+		return effectiveAperture(ap, scale);
+
+	// The border follows the smaller opening scale. Try width first, then height.
+	Vec2 opening;
+	opening.x = frame.width / (1.0 + scale * (ap.left + ap.right) / openW);
+	const double sx = opening.x / openSrcW;
+	opening.y = frame.height - sx * scale * frameSourceSize.y * (ap.top + ap.bottom);
+	if (opening.x < minimumExtent || opening.y < minimumExtent || opening.y / openSrcH < sx - 1e-9) {
+		opening.y = frame.height / (1.0 + scale * (ap.top + ap.bottom) / openH);
+		const double sy = opening.y / openSrcH;
+		opening.x = frame.width - sy * scale * frameSourceSize.x * (ap.left + ap.right);
+		if (opening.x < minimumExtent || opening.y < minimumExtent)
+			return {};
+	}
+	return aspectAperture(ap, scale, frameSourceSize, opening);
+}
+
 } // namespace
 
 Vec2 operator+(Vec2 a, Vec2 b)
@@ -89,6 +153,11 @@ bool validBorderScale(double scale)
 	return std::isfinite(scale) && scale >= 0.05 && scale <= 10.0;
 }
 
+bool validOverlap(double overlap)
+{
+	return std::isfinite(overlap) && overlap >= 0 && overlap <= maximumOverlap;
+}
+
 Insets effectiveAperture(Insets aperture, double borderScale)
 {
 	if (!validInsets(aperture, Mode::Aperture) || !validBorderScale(borderScale) ||
@@ -129,6 +198,11 @@ Insets aspectAperture(Insets aperture, double borderScale, Vec2 frameSourceSize,
 			 (sb * frameSourceSize.x * aperture.right) / frameW,
 			 (sb * frameSourceSize.y * aperture.bottom) / frameH};
 	return validInsets(dst, Mode::Aperture) ? dst : effectiveAperture(aperture, borderScale);
+}
+
+Insets renderedAperture(const LinkConfig &link, const Pose &content, Vec2 frameSourceSize)
+{
+	return openingAperture(link, expandPose(content, overlapInsets(link), -1), frameSourceSize);
 }
 
 Insets mapOuterInsets(Insets outer, Insets srcAperture, Insets dstAperture)
@@ -180,65 +254,32 @@ std::optional<Pose> boxPose(const std::array<Vec2, 4> &points)
 
 std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &pose, Vec2 frameSourceSize)
 {
-	if (link.mode == Mode::Aperture && !validBorderScale(link.borderScale))
-		return {};
-	if (!validPose(pose))
-		return {};
-
-	Insets insets = link.mode == Mode::Aperture ? effectiveAperture(link.aperture, link.borderScale) : link.margins;
 	const bool fromFrame = driver == Endpoint::Frame;
-
-	if (link.mode == Mode::Aperture && link.preserveCorners && validInsets(link.aperture, Mode::Aperture) &&
-	    frameSourceSize.x >= minimumExtent && frameSourceSize.y >= minimumExtent) {
-		const auto &ap = link.aperture;
-		const double bs = link.borderScale;
-		const double openW = 1.0 - ap.left - ap.right;
-		const double openH = 1.0 - ap.top - ap.bottom;
-		const double openSrcW = frameSourceSize.x * openW;
-		const double openSrcH = frameSourceSize.y * openH;
-		if (openSrcW >= minimumExtent && openSrcH >= minimumExtent) {
-			if (!fromFrame) {
-				insets = aspectAperture(ap, bs, frameSourceSize, {pose.width, pose.height});
-			} else {
-				const double bSrcW = frameSourceSize.x * (ap.left + ap.right);
-				const double bSrcH = frameSourceSize.y * (ap.top + ap.bottom);
-				const double cw1 = pose.width / (1.0 + bs * (ap.left + ap.right) / openW);
-				const double sx1 = cw1 / openSrcW;
-				const double ch1 = pose.height - (sx1 * bs) * bSrcH;
-				if (cw1 >= minimumExtent && ch1 >= minimumExtent && (ch1 / openSrcH) >= sx1 - 1e-9) {
-					insets = aspectAperture(ap, bs, frameSourceSize, {cw1, ch1});
-				} else {
-					const double ch2 = pose.height / (1.0 + bs * (ap.top + ap.bottom) / openH);
-					const double sy2 = ch2 / openSrcH;
-					const double cw2 = pose.width - (sy2 * bs) * bSrcW;
-					if (cw2 < minimumExtent || ch2 < minimumExtent)
-						return {};
-					insets = aspectAperture(ap, bs, frameSourceSize, {cw2, ch2});
-				}
-			}
-		}
-	}
-
-	if (!validInsets(insets, link.mode))
+	if (!validPose(pose) || !validInsets(link.mode == Mode::Aperture ? link.aperture : link.margins, link.mode))
 		return {};
-	Pose result = pose;
-	auto offsetX = insets.left;
-	auto offsetY = insets.top;
-	if (link.mode == Mode::Aperture) {
-		const auto u = 1 - insets.left - insets.right;
-		const auto v = 1 - insets.top - insets.bottom;
-		result.width = fromFrame ? pose.width * u : pose.width / u;
-		result.height = fromFrame ? pose.height * v : pose.height / v;
-		offsetX *= fromFrame ? pose.width : result.width;
-		offsetY *= fromFrame ? pose.height : result.height;
-	} else {
-		const double sign = fromFrame ? -1 : 1;
-		result.width += sign * (insets.left + insets.right);
-		result.height += sign * (insets.top + insets.bottom);
+	if (link.mode == Mode::FixedMargins)
+		return checked(expandPose(pose, link.margins, fromFrame ? -1 : 1));
+	if (!validBorderScale(link.borderScale) || !validOverlap(link.overlap))
+		return {};
+
+	if (fromFrame) {
+		const auto insets = frameDrivenAperture(link, pose, frameSourceSize);
+		if (!insets)
+			return {};
+		const auto opening = expandPose(pose,
+						{insets->left * pose.width, insets->top * pose.height,
+						 insets->right * pose.width, insets->bottom * pose.height},
+						-1);
+		return validPose(opening) ? checked(expandPose(opening, overlapInsets(link), 1)) : std::nullopt;
 	}
-	const auto offset = pose.xAxis * offsetX + pose.yAxis * offsetY;
-	result.origin = fromFrame ? pose.origin + offset : pose.origin - offset;
-	return validPose(result) ? std::optional{result} : std::nullopt;
+	const auto opening = expandPose(pose, overlapInsets(link), -1);
+	if (!validPose(opening))
+		return {};
+	const auto insets = openingAperture(link, opening, frameSourceSize);
+	const auto width = opening.width / (1 - insets.left - insets.right);
+	const auto height = opening.height / (1 - insets.top - insets.bottom);
+	return checked(expandPose(
+		opening, {insets.left * width, insets.top * height, insets.right * width, insets.bottom * height}, 1));
 }
 
 std::optional<Insets> capture(const Pose &content, const Pose &frame)

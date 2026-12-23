@@ -21,6 +21,7 @@ Pose pose(double x, double y, double width, double height, double angle = 0)
 void geometry()
 {
 	LinkConfig link;
+	link.overlap = 0;
 	link.aperture = {.1, .1, .1, .1};
 	CHECK(samePose(solve(link, Endpoint::Content, pose(100, 200, 500, 300)).value(), pose(37.5, 162.5, 625, 375),
 		       1e-9));
@@ -106,6 +107,7 @@ struct Fake {
 	explicit Fake(Direction direction)
 	{
 		config.direction = direction;
+		config.overlap = 0;
 		config.aperture = {.1, .1, .1, .1};
 		change(Endpoint::Content, pose(100, 100, 400, 240), 0);
 		change(Endpoint::Frame, pose(50, 70, 500, 300), 0);
@@ -287,6 +289,7 @@ void borderScaling()
 	LinkConfig base;
 	base.aperture = {0.10, 0.20, 0.05, 0.10};
 	base.borderScale = 1.0;
+	base.overlap = 0;
 	const auto content = pose(200, 150, 850, 420);
 	const auto frame1x = solve(base, Endpoint::Content, content);
 	CHECK(frame1x.has_value());
@@ -317,6 +320,56 @@ void borderScaling()
 	CHECK(std::abs(frameHalf->origin.y - 90.0) < 1e-6);
 
 	CHECK(!validBorderScale(0.0) && !validBorderScale(-1.0) && validBorderScale(1.0) && validBorderScale(2.5));
+}
+
+void contentOverlap()
+{
+	LinkConfig link;
+	link.aperture = {0.1, 0.2, 0.05, 0.1};
+	CHECK(link.overlap == defaultOverlap);
+	link.overlap = 2;
+	// A 1000x600 frame opens at (120, 160) for 850x420; Content reaches 2 px under every side.
+	const auto frame = pose(20, 40, 1000, 600);
+	const auto content = solve(link, Endpoint::Frame, frame).value();
+	CHECK(samePose(content, pose(118, 158, 854, 424), 1e-9));
+	CHECK(samePose(solve(link, Endpoint::Content, content).value(), frame, 1e-9));
+
+	// The same canvas distance applies when rotated.
+	const auto turned = solve(link, Endpoint::Frame, pose(20, 40, 1000, 600, 90)).value();
+	CHECK(samePose(turned, pose(-98, 138, 854, 424, 90), 1e-9));
+
+	// Sides without a border stay flush instead of leaking outside the frame.
+	link.aperture = {0, 0.2, 0, 0.1};
+	CHECK(samePose(solve(link, Endpoint::Frame, frame).value(), pose(20, 158, 1000, 424), 1e-9));
+
+	// Fixed margins keep their exact distance.
+	link.mode = Mode::FixedMargins;
+	link.margins = {10, 10, 10, 10};
+	CHECK(samePose(solve(link, Endpoint::Content, pose(100, 100, 50, 50)).value(), pose(90, 90, 70, 70), 1e-9));
+
+	link.mode = Mode::Aperture;
+	link.aperture = {0.1, 0.2, 0.05, 0.1};
+	CHECK(!solve(link, Endpoint::Content, pose(0, 0, 4, 100)));
+	for (const double invalid : {-1.0, maximumOverlap + 1, std::numeric_limits<double>::quiet_NaN()}) {
+		CHECK(!validOverlap(invalid));
+		link.overlap = invalid;
+		CHECK(!solve(link, Endpoint::Frame, frame));
+	}
+
+	// Every border mode stays invertible, so bidirectional links do not drift.
+	std::mt19937 rng(0x51ea);
+	std::uniform_real_distribution<double> unit;
+	const Vec2 frameSource{1000, 600};
+	for (int i = 0; i < 2500; ++i) {
+		link.overlap = unit(rng) * 4;
+		link.preserveCorners = i % 2;
+		link.borderScale = 0.5 + unit(rng) * 2;
+		link.aperture = {unit(rng) * .3, unit(rng) * .3, unit(rng) * .3, unit(rng) * .3};
+		const auto start = pose(unit(rng) * 800, unit(rng) * 800, 20 + unit(rng) * 2000, 20 + unit(rng) * 2000,
+					unit(rng) * 360);
+		const auto outer = solve(link, Endpoint::Content, start, frameSource).value();
+		CHECK(samePose(solve(link, Endpoint::Frame, outer, frameSource).value(), start, 1e-6));
+	}
 }
 
 void visibilityPolicy()
@@ -470,6 +523,7 @@ void placement()
 	crisp.mode = Mode::Aperture;
 	crisp.aperture = {0.1, 0.1, 0.1, 0.1};
 	crisp.preserveCorners = true;
+	crisp.overlap = 0;
 	const Vec2 frameSrc{1000, 600};
 	const Pose sqContent{{200, 200}, {1, 0}, {0, 1}, 480, 480};
 	const auto crispFrame = solve(crisp, Endpoint::Content, sqContent, frameSrc);
@@ -490,6 +544,7 @@ int main()
 	geometry();
 	apertureDetection();
 	borderScaling();
+	contentOverlap();
 	policy();
 	visibilityPolicy();
 	placement();

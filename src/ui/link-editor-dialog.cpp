@@ -5,7 +5,6 @@
 #include "text.hpp"
 
 #include <algorithm>
-#include <vector>
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -13,7 +12,6 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
-#include <QImage>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -104,6 +102,19 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	borderScale_->setSuffix(QStringLiteral("%"));
 	borderScale_->setValue(config_.borderScale * 100.0);
 	borderLayout->addRow(label("Editor.BorderScale"), borderScale_);
+	overlap_ = new QDoubleSpinBox;
+	overlap_->setObjectName("contentOverlap");
+	overlap_->setKeyboardTracking(false);
+	overlap_->setRange(0, maximumOverlap);
+	overlap_->setDecimals(1);
+	overlap_->setSingleStep(.5);
+	overlap_->setSuffix(label("Units.CanvasSuffix"));
+	overlap_->setToolTip(label("Editor.OverlapTooltip"));
+	borderLayout->addRow(label("Editor.Overlap"), overlap_);
+	connect(overlap_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+		config_.overlap = value;
+		updatePreview();
+	});
 	form->addRow(borderRow_);
 	connect(borderScale_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
 		config_.borderScale = value / 100.0;
@@ -152,9 +163,10 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 	connect(capture_, &QPushButton::clicked, this, [this] { capturePlacement(); });
 	connect(detect_, &QPushButton::clicked, this, [this] { detectOpening(); });
 	connect(reset, &QPushButton::clicked, this, [this] {
-		(geometry_->currentIndex() ? config_.margins : config_.aperture) = {};
-		if (!geometry_->currentIndex())
-			config_.borderScale = 1.0;
+		if (geometry_->currentIndex())
+			config_.margins = {};
+		else
+			useAperture({}, defaultOverlap);
 		refreshFields();
 	});
 	for (auto *combo : {endpoints_[0], endpoints_[1], geometry_, units_})
@@ -225,8 +237,9 @@ void LinkEditorDialog::refreshFields()
 	capture_->setVisible(!fixed);
 	detect_->setVisible(!fixed);
 	{
-		const QSignalBlocker block(borderScale_);
+		const QSignalBlocker blockScale(borderScale_), blockOverlap(overlap_);
 		borderScale_->setValue(current.borderScale * 100.0);
+		overlap_->setValue(current.overlap);
 	}
 	const auto scale = units();
 	const auto insets = fixed ? current.margins : current.aperture;
@@ -277,37 +290,27 @@ void LinkEditorDialog::capturePlacement()
 		preview_->setText(label("Error.Capture"));
 		return;
 	}
-	config_.aperture = *insets;
-	config_.borderScale = 1.0;
+	// Keep the captured placement exactly as it is.
+	useAperture(*insets, 0);
 	refreshFields();
 }
 
 void LinkEditorDialog::detectOpening()
 {
-	const auto path = controller_.frameImagePath(draft());
-	if (path.empty()) {
-		preview_->setText(label("Error.Detect"));
-		return;
-	}
-	const QImage loaded(QString::fromStdString(path));
-	if (loaded.isNull() || loaded.width() < 3 || loaded.height() < 3) {
-		preview_->setText(label("Error.Detect"));
-		return;
-	}
-	const QImage alpha = loaded.convertToFormat(QImage::Format_Alpha8);
-	std::vector<uint8_t> bytes(static_cast<std::size_t>(alpha.width()) * alpha.height());
-	for (int y = 0; y < alpha.height(); ++y)
-		std::copy_n(alpha.constScanLine(y), alpha.width(),
-			    bytes.data() + static_cast<std::size_t>(y) * alpha.width());
-	const auto insets = detectTransparentAperture(bytes.data(), static_cast<uint32_t>(alpha.width()),
-						      static_cast<uint32_t>(alpha.height()));
+	const auto insets = controller_.detectOpening(draft());
 	if (!insets) {
 		preview_->setText(label("Error.Detect"));
 		return;
 	}
-	config_.aperture = *insets;
-	config_.borderScale = 1.0;
+	useAperture(*insets, defaultOverlap);
 	refreshFields();
+}
+
+void LinkEditorDialog::useAperture(Insets insets, double overlap)
+{
+	config_.aperture = insets;
+	config_.borderScale = 1.0;
+	config_.overlap = overlap;
 }
 
 void LinkEditorDialog::submit()

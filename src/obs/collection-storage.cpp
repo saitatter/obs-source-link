@@ -130,6 +130,13 @@ bool readRecord(obs_data_t *record, LinkConfig &link)
 		if (!validBorderScale(link.borderScale))
 			return false;
 	}
+	if (obs_data_has_user_value(record, "overlap")) {
+		if (type(record, "overlap") != OBS_DATA_NUMBER)
+			return false;
+		link.overlap = obs_data_get_double(record, "overlap");
+		if (!validOverlap(link.overlap))
+			return false;
+	}
 	if (obs_data_has_user_value(record, "preserveCorners")) {
 		if (type(record, "preserveCorners") != OBS_DATA_BOOLEAN)
 			return false;
@@ -153,6 +160,8 @@ DataRef writeRecord(const LinkConfig &link)
 		obs_data_set_bool(record.get(), "syncVisibility", true);
 	if (std::abs(link.borderScale - 1.0) > 1e-9)
 		obs_data_set_double(record.get(), "borderScale", link.borderScale);
+	if (std::abs(link.overlap - defaultOverlap) > 1e-9)
+		obs_data_set_double(record.get(), "overlap", link.overlap);
 	if (link.preserveCorners)
 		obs_data_set_bool(record.get(), "preserveCorners", true);
 	obs_data_set_string(record.get(), "direction", directions[static_cast<std::size_t>(link.direction)]);

@@ -25,6 +25,7 @@ private:
 	void updatePreview();
 	void capturePlacement();
 	void detectOpening();
+	void useAperture(Insets insets, double overlap);
 	void submit();
 	LinkConfig draft() const;
 	Vec2 units() const;
@@ -38,7 +39,7 @@ private:
 	QComboBox *direction_, *geometry_, *units_, *driver_;
 	QCheckBox *syncVisibility_;
 	std::array<QDoubleSpinBox *, 4> insets_;
-	QDoubleSpinBox *borderScale_;
+	QDoubleSpinBox *borderScale_, *overlap_;
 	QWidget *unitRow_, *borderRow_;
 	QLabel *computed_, *preview_;
 	QPushButton *capture_, *detect_, *apply_;

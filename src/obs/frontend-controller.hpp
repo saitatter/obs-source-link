@@ -36,6 +36,7 @@ public:
 	std::vector<ItemEntry> items() const;
 	std::optional<LinkConfig> draftFromSelection() const;
 	std::string frameImagePath(const LinkConfig &config) const;
+	std::optional<Insets> detectOpening(const LinkConfig &config) const;
 	Snapshots snapshots(const LinkConfig &config) const;
 	std::optional<PlacementInfo> placementInfo(const std::string &id) const;
 	uint64_t generation() const { return observer_.generation(); }
@@ -68,8 +69,7 @@ private:
 	void updateTimers();
 	void syncBorderFilters();
 	std::optional<Insets> frameOuterInsets(const LinkConfig &config) const;
-	Bounds pairVisualBounds(const LinkConfig &config, const Pose &content, const Pose &frame,
-				Vec2 frameSourceSize = {}) const;
+	Bounds pairVisualBounds(const LinkConfig &config, const std::array<Pose, 2> &poses, Vec2 frameSourceSize) const;
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();
 
