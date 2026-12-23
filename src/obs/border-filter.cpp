@@ -29,9 +29,8 @@ struct BorderFilter {
 	gs_eparam_t *radiiParam{};
 	gs_eparam_t *extentParam{};
 	gs_eparam_t *sizeParam{};
-	vec4 srcInsets{};
-	vec4 dstInsets{};
-	Insets aperture{};
+	Insets artwork{}; // Aperture insets in the frame artwork.
+	Insets drawn{};   // The same insets with the requested border thickness.
 	FrameEdges edges{};
 	std::optional<double> cornerRadius;
 	bool fillEdgeCorners{};
@@ -44,6 +43,14 @@ Insets readInsets(obs_data_t *settings, const char *left, const char *top, const
 		obs_data_get_double(settings, right), obs_data_get_double(settings, bottom)};
 }
 
+void setInsets(gs_eparam_t *param, Insets insets)
+{
+	vec4 value;
+	vec4_set(&value, static_cast<float>(insets.left), static_cast<float>(insets.top),
+		 static_cast<float>(insets.right), static_cast<float>(insets.bottom));
+	gs_effect_set_vec4(param, &value);
+}
+
 const char *filterDisplayName(void *)
 {
 	return obs_module_text("Filter.BorderName");
@@ -52,15 +59,8 @@ const char *filterDisplayName(void *)
 void filterUpdate(void *data, obs_data_t *settings)
 {
 	auto *filter = static_cast<BorderFilter *>(data);
-	vec4_set(&filter->srcInsets, static_cast<float>(obs_data_get_double(settings, "src_left")),
-		 static_cast<float>(obs_data_get_double(settings, "src_top")),
-		 static_cast<float>(obs_data_get_double(settings, "src_right")),
-		 static_cast<float>(obs_data_get_double(settings, "src_bottom")));
-	vec4_set(&filter->dstInsets, static_cast<float>(obs_data_get_double(settings, "dst_left")),
-		 static_cast<float>(obs_data_get_double(settings, "dst_top")),
-		 static_cast<float>(obs_data_get_double(settings, "dst_right")),
-		 static_cast<float>(obs_data_get_double(settings, "dst_bottom")));
-	filter->aperture = readInsets(settings, "dst_left", "dst_top", "dst_right", "dst_bottom");
+	filter->artwork = readInsets(settings, "src_left", "src_top", "src_right", "src_bottom");
+	filter->drawn = readInsets(settings, "dst_left", "dst_top", "dst_right", "dst_bottom");
 	filter->edges.outer = readInsets(settings, "outer_left", "outer_top", "outer_right", "outer_bottom");
 	filter->edges.rounding = {obs_data_get_double(settings, "rounding_x"),
 				  obs_data_get_double(settings, "rounding_y")};
@@ -79,39 +79,38 @@ void setCornerParams(const BorderFilter &filter)
 	vec2 size, extent;
 	vec2_set(&size, 1, 1);
 	vec2_zero(&extent);
+	const auto &outer = filter.edges.outer;
 	auto *target = obs_filter_get_target(filter.context);
-	const auto canvas = canvasSize();
 	const Vec2 source{static_cast<double>(obs_source_get_base_width(target)),
 			  static_cast<double>(obs_source_get_base_height(target))};
-	if (canvas && source.x > 0 && source.y > 0 && (filter.cornerRadius || filter.fillEdgeCorners)) {
+	const bool styled = filter.cornerRadius || filter.fillEdgeCorners;
+	if (const auto canvas = styled ? canvasSize() : std::nullopt; canvas && source.x > 0 && source.y > 0) {
 		matrix4 matrix;
 		gs_matrix_get(&matrix);
-		const Vec2 xAxis{matrix.x.x, matrix.x.y}, yAxis{matrix.y.x, matrix.y.y}, origin{matrix.t.x, matrix.t.y};
+		const Vec2 xAxis{matrix.x.x, matrix.x.y}, yAxis{matrix.y.x, matrix.y.y};
+		const Vec2 origin{matrix.t.x, matrix.t.y};
 		const Vec2 drawn{std::hypot(xAxis.x, xAxis.y) * source.x, std::hypot(yAxis.x, yAxis.y) * source.y};
-		const auto &outer = filter.edges.outer;
 		std::array<Vec2, 4> visible;
 		for (std::size_t i = 0; i < visible.size(); ++i)
 			visible[i] = origin + xAxis * (source.x * (i % 2 ? 1 - outer.right : outer.left)) +
 				     yAxis * (source.y * (i / 2 ? 1 - outer.bottom : outer.top));
 		const auto wanted = cornerRadii(visible, *canvas, filter.cornerRadius, filter.fillEdgeCorners);
-		const auto &opening = filter.aperture;
 		const auto radius = [&](std::size_t i) {
 			if (!wanted[i])
 				return -1.f;
-			const Vec2 border{(i % 2 ? opening.right - outer.right : opening.left - outer.left) * drawn.x,
-					  (i / 2 ? opening.bottom - outer.bottom : opening.top - outer.top) * drawn.y};
-			const Vec2 overlap{filter.overlap, filter.overlap};
-			return static_cast<float>(std::min(*wanted[i], coveringRadius(border - overlap)));
+			const auto &opening = filter.drawn;
+			const Vec2 content{(i % 2 ? opening.right - outer.right : opening.left - outer.left) * drawn.x -
+						   filter.overlap,
+					   (i / 2 ? opening.bottom - outer.bottom : opening.top - outer.top) * drawn.y -
+						   filter.overlap};
+			return static_cast<float>(std::min(*wanted[i], coveringRadius(content)));
 		};
 		vec4_set(&radii, radius(0), radius(1), radius(2), radius(3));
 		vec2_set(&size, static_cast<float>(drawn.x), static_cast<float>(drawn.y));
 		vec2_set(&extent, static_cast<float>(filter.edges.rounding.x * drawn.x),
 			 static_cast<float>(filter.edges.rounding.y * drawn.y));
 	}
-	vec4 outer;
-	vec4_set(&outer, static_cast<float>(filter.edges.outer.left), static_cast<float>(filter.edges.outer.top),
-		 static_cast<float>(filter.edges.outer.right), static_cast<float>(filter.edges.outer.bottom));
-	gs_effect_set_vec4(filter.outerParam, &outer);
+	setInsets(filter.outerParam, outer);
 	gs_effect_set_vec4(filter.radiiParam, &radii);
 	gs_effect_set_vec2(filter.extentParam, &extent);
 	gs_effect_set_vec2(filter.sizeParam, &size);
@@ -162,10 +161,8 @@ void filterRender(void *data, gs_effect_t *)
 	}
 	if (!obs_source_process_filter_begin(filter->context, GS_RGBA, OBS_ALLOW_DIRECT_RENDERING))
 		return;
-	if (filter->srcParam)
-		gs_effect_set_vec4(filter->srcParam, &filter->srcInsets);
-	if (filter->dstParam)
-		gs_effect_set_vec4(filter->dstParam, &filter->dstInsets);
+	setInsets(filter->srcParam, filter->artwork);
+	setInsets(filter->dstParam, filter->drawn);
 	setCornerParams(*filter);
 	obs_source_process_filter_end(filter->context, filter->effect, 0, 0);
 }
@@ -191,32 +188,6 @@ bool matches(obs_source_t *filter, const FilterSettings &wanted)
 	});
 }
 
-SourceRef resolveFrameSource(const SceneEntry *entry, const LinkConfig &config)
-{
-	if (!entry || entry->uuid != config.items[1].placement.sceneUuid || obs_source_removed(entry->source.get()))
-		return {};
-	struct Lookup {
-		const LinkConfig &config;
-		SourceRef source;
-	} lookup{config, {}};
-	if (auto *scene = obs_scene_from_source(entry->source.get())) {
-		obs_scene_atomic_update(
-			scene,
-			[](void *opaque, obs_scene_t *s) {
-				auto &l = *static_cast<Lookup *>(opaque);
-				auto *item = obs_scene_find_sceneitem_by_id(s, l.config.items[1].placement.itemId);
-				if (!item || obs_sceneitem_get_scene(item) != s)
-					return;
-				auto *src = obs_sceneitem_get_source(item);
-				if (src && !obs_source_removed(src) &&
-				    l.config.items[1].sourceUuid == obs_source_get_uuid(src))
-					l.source.reset(obs_source_get_ref(src));
-			},
-			&lookup);
-	}
-	return std::move(lookup.source);
-}
-
 } // namespace
 
 void registerBorderFilter()
@@ -238,10 +209,9 @@ bool stylesCorners(const LinkConfig &config)
 	return config.cornerRadius || config.fillEdgeCorners;
 }
 
-void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active, Insets dst,
-		      const FrameEdges &edges)
+void syncBorderFilter(const LinkConfig &config, bool active, Insets dst, const FrameEdges &edges)
 {
-	SourceRef frame = resolveFrameSource(entry, config);
+	const auto frame = endpointSource(config, Endpoint::Frame);
 	if (!frame)
 		return;
 	SourceRef existing{obs_source_get_filter_by_name(frame.get(), filterName)};

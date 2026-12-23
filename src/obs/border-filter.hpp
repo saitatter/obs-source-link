@@ -6,8 +6,7 @@
 namespace sl {
 
 void registerBorderFilter();
-void syncBorderFilter(const SceneEntry *entry, const LinkConfig &config, bool active, Insets dst,
-		      const FrameEdges &edges = {});
+void syncBorderFilter(const LinkConfig &config, bool active, Insets dst, const FrameEdges &edges = {});
 bool stylesCorners(const LinkConfig &config);
 
 } // namespace sl

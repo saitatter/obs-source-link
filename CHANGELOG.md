@@ -15,7 +15,7 @@
 
 ### Refactors
 
-- Reduced idle work: unchanged border filters are no longer updated and a hidden dock skips placement updates.
+- Reduced idle work: unchanged border filters are no longer updated, a hidden dock skips placement updates, and checking a frame no longer locks its scene.
 
 ## 0.2.0
 

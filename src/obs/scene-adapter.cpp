@@ -359,34 +359,20 @@ bool applyVisibility(const SceneEntry *entry, const LinkConfig &config, const Vi
 	return access.applied;
 }
 
-std::string itemImagePath(const SceneEntry *entry, const LinkConfig &config, Endpoint endpoint)
+SourceRef endpointSource(const LinkConfig &config, Endpoint endpoint)
 {
-	struct PathAccess {
-		const LinkConfig &config;
-		std::size_t endpoint;
-		std::string path;
-	} access{config, index(endpoint), {}};
-	if (!entry || entry->uuid != config.items[access.endpoint].placement.sceneUuid ||
-	    obs_source_removed(entry->source.get()))
+	SourceRef source{obs_get_source_by_uuid(config.items[index(endpoint)].sourceUuid.c_str())};
+	return source && !obs_source_removed(source.get()) ? std::move(source) : SourceRef{};
+}
+
+std::string imagePath(const LinkConfig &config, Endpoint endpoint)
+{
+	const auto source = endpointSource(config, endpoint);
+	if (!source)
 		return {};
-	if (auto *scene = obs_scene_from_source(entry->source.get())) {
-		obs_scene_atomic_update(
-			scene,
-			[](void *opaque, obs_scene_t *s) {
-				auto &a = *static_cast<PathAccess *>(opaque);
-				auto *item = resolve(s, a.config, a.endpoint);
-				auto *source = item ? obs_sceneitem_get_source(item) : nullptr;
-				if (!source)
-					return;
-				if (auto *settings = obs_source_get_settings(source)) {
-					if (const auto *file = obs_data_get_string(settings, "file"); file && *file)
-						a.path = file;
-					obs_data_release(settings);
-				}
-			},
-			&access);
-	}
-	return access.path;
+	const std::unique_ptr<obs_data_t, decltype(&obs_data_release)> settings{obs_source_get_settings(source.get()),
+										&obs_data_release};
+	return obs_data_get_string(settings.get(), "file");
 }
 
 } // namespace sl

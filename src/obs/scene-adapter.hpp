@@ -47,6 +47,8 @@ WriteResult apply(const SceneEntry *entry, const LinkConfig &config, const Snaps
 PairWriteResult applyPair(const SceneEntry *entry, const LinkConfig &config, const Snapshots &baseline,
 			  const std::array<Pose, 2> &desired, std::optional<std::array<int, 4>> contentCrop = {});
 bool applyVisibility(const SceneEntry *entry, const LinkConfig &config, const VisibilityWrite &write);
-std::string itemImagePath(const SceneEntry *entry, const LinkConfig &config, Endpoint endpoint);
+// Looks the source up by UUID, without taking the scene lock that rendering also uses.
+SourceRef endpointSource(const LinkConfig &config, Endpoint endpoint);
+std::string imagePath(const LinkConfig &config, Endpoint endpoint);
 
 } // namespace sl

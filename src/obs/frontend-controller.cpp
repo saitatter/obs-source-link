@@ -161,7 +161,7 @@ void FrontendController::suspend()
 	verification_.stop();
 	observer_.stop();
 	for (const auto &[id, link] : links_.links())
-		syncBorderFilter(scene(link.config.items[1].placement.sceneUuid), link.config, false, {});
+		syncBorderFilter(link.config, false, {});
 	scenes_.clear();
 	frameEdgesCache_.clear();
 	manual_.clear();
@@ -284,7 +284,7 @@ std::optional<LinkConfig> FrontendController::draftFromSelection() const
 
 std::string FrontendController::frameImagePath(const LinkConfig &config) const
 {
-	return itemImagePath(scene(config.items[1].placement.sceneUuid), config, Endpoint::Frame);
+	return config.removed[1] ? std::string{} : imagePath(config, Endpoint::Frame);
 }
 
 std::optional<Insets> FrontendController::detectOpening(const LinkConfig &config) const
@@ -488,16 +488,15 @@ void FrontendController::syncBorderFilters()
 			at->second = &config;
 	}
 	for (const auto &[sourceUuid, config] : winners) {
-		const auto *entry = scene(config->items[1].placement.sceneUuid);
 		auto dst = effectiveAperture(config->aperture, config->borderScale);
 		if (priority(*config).second && config->preserveCorners)
-			if (const auto current = inspect(entry, *config); bothActive(current))
+			if (const auto current = snapshots(*config); bothActive(current))
 				dst = renderedAperture(*config, current[0].pose, sourceSize(current[1]));
 		// Without an image to measure, assume the rounding stays within the border.
 		FrameEdges edges{{}, {config->aperture.left, config->aperture.top}};
 		if (stylesCorners(*config))
 			edges = frameEdges(*config).value_or(edges);
-		syncBorderFilter(entry, *config, !paused_, dst, edges);
+		syncBorderFilter(*config, !paused_, dst, edges);
 	}
 }
 
@@ -566,7 +565,7 @@ QString FrontendController::saveLink(LinkConfig config)
 	if (const auto error = links_.put(std::move(config)); error != ConfigError::None)
 		return configError(error);
 	if (previous && previous->items[1] != links_.find(id)->config.items[1])
-		syncBorderFilter(scene(previous->items[1].placement.sceneUuid), *previous, false, {});
+		syncBorderFilter(*previous, false, {});
 	auto &link = *links_.find(id);
 	links_.reset(link, driver);
 	watch();
@@ -750,7 +749,7 @@ void FrontendController::removeLink(const std::string &id)
 	if (!editable())
 		return;
 	if (const auto *existing = links_.find(id))
-		syncBorderFilter(scene(existing->config.items[1].placement.sceneUuid), existing->config, false, {});
+		syncBorderFilter(existing->config, false, {});
 	links_.erase(id);
 	syncBorderFilters();
 	watch();
