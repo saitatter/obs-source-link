@@ -148,6 +148,7 @@ SourceLinksDock::SourceLinksDock(FrontendController &controller) : controller_(c
 	edit_->setObjectName("editLink");
 	duplicate_ = new QPushButton(label("Dock.Duplicate"));
 	remove_ = new QPushButton(label("Dock.Remove"));
+	remove_->setObjectName("removeLink");
 	pause_ = new QPushButton(label("Dock.PauseAll"));
 	pause_->setToolTip(label("Dock.PauseTooltip"));
 	sync_ = new QPushButton(label("Dock.Sync"));

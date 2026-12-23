@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#include "core/geometry.hpp"
-#include "obs/collection-storage.hpp"
-#include "obs/scene-adapter.hpp"
+#include "support.hpp"
 
 #include <obs-frontend-api.h>
 #include <obs-module.h>
@@ -42,83 +40,10 @@
 OBS_DECLARE_MODULE()
 
 using namespace sl;
-void storageTests();
 
 namespace {
 
 constexpr auto dockName = "obs-source-link.dock";
-constexpr std::array aperturePixels{100., 120., 50., 60.};
-QTextStream *results;
-
-void require(bool value, const char *text)
-{
-	if (!value)
-		throw std::runtime_error(text);
-}
-
-void report(const QString &message)
-{
-	*results << message << Qt::endl;
-	blog(LOG_INFO, "[source-link-probe] %s", message.toUtf8().constData());
-}
-
-template<typename T> T *find(QObject *object, const char *name)
-{
-	auto *child = object->findChild<T *>(QString::fromLatin1(name));
-	require(child != nullptr, name);
-	return child;
-}
-
-void settle(int milliseconds = 30)
-{
-	QEventLoop loop;
-	QTimer::singleShot(milliseconds, &loop, &QEventLoop::quit);
-	loop.exec();
-}
-
-bool wait(const std::function<bool()> &condition, int timeout = 1000)
-{
-	QElapsedTimer clock;
-	clock.start();
-	while (!condition() && clock.elapsed() < timeout)
-		settle(5);
-	return condition();
-}
-
-obs_sceneitem_t *image(obs_scene_t *scene, const QString &name, const QString &filename)
-{
-	DataRef settings{obs_data_create()};
-	obs_data_set_string(settings.get(), "file",
-			    (qEnvironmentVariable("OBS_SOURCE_LINK_FIXTURES") + "/" + filename).toUtf8().constData());
-	SourceRef source{obs_source_create("image_source", name.toUtf8().constData(), settings.get(), nullptr)};
-	require(source != nullptr, "image source created");
-	auto *item = obs_scene_add(scene, source.get());
-	require(item != nullptr, "image scene item created");
-	require(wait([&] { return obs_source_get_width(source.get()) > 0; }), "fixture image decoded");
-	return item;
-}
-
-void transform(obs_sceneitem_t *item, float x, float y, float sx, float sy, float angle, uint32_t align)
-{
-	obs_transform_info info{};
-	obs_sceneitem_get_info2(item, &info);
-	info.pos = {x, y};
-	info.scale = {sx, sy};
-	info.rot = angle;
-	info.alignment = align;
-	obs_sceneitem_set_info2(item, &info);
-}
-
-LinkConfig config(const SceneEntry &scene, obs_sceneitem_t *content, obs_sceneitem_t *frame)
-{
-	LinkConfig link;
-	std::array items{content, frame};
-	for (std::size_t i = 0; i < items.size(); ++i)
-		link.items[i] = {{scene.uuid, obs_sceneitem_get_id(items[i])},
-				 obs_source_get_uuid(obs_sceneitem_get_source(items[i]))};
-	link.aperture = {.1, .2, .05, .1};
-	return link;
-}
 
 double cornerError(const Pose &a, const Pose &b)
 {
@@ -177,53 +102,6 @@ void nativeGeometry(const SceneEntry &scene, const LinkConfig &link, obs_sceneit
 		       .arg(maxDrawError, 0, 'f', 5));
 	const obs_sceneitem_crop noCrop{};
 	obs_sceneitem_set_crop(content, &noCrop);
-}
-
-void choose(QComboBox *combo, const QString &name)
-{
-	for (int i = 1; i < combo->count(); ++i)
-		if (combo->itemText(i).startsWith(name + " (#")) {
-			combo->setCurrentIndex(i);
-			return;
-		}
-	throw std::runtime_error(("Missing selector item: " + name).toStdString());
-}
-
-QDialog *editor(QWidget *panel, const char *button)
-{
-	find<QPushButton>(panel, button)->click();
-	auto dialogs = panel->findChildren<QDialog *>();
-	for (auto *dialog : dialogs)
-		if (dialog->isVisible() && dialog->findChild<QPushButton *>("applyLink"))
-			return dialog;
-	throw std::runtime_error("Link editor did not open");
-}
-
-void applyEditor(QDialog *dialog)
-{
-	auto *applyButton = find<QPushButton>(dialog, "applyLink");
-	const auto preview = find<QLabel>(dialog, "geometryPreview")->text();
-	if (!applyButton->isEnabled())
-		throw std::runtime_error(("Editor blocked: " + preview).toStdString());
-	applyButton->click();
-	settle();
-}
-
-void addLink(QWidget *panel, const QString &content, const QString &frame, bool capture = false)
-{
-	auto *dialog = editor(panel, "addLink");
-	choose(find<QComboBox>(dialog, "contentEndpoint"), content);
-	choose(find<QComboBox>(dialog, "frameEndpoint"), frame);
-	find<QComboBox>(dialog, "linkUnits")->setCurrentIndex(1);
-	if (capture) {
-		find<QPushButton>(dialog, "captureAperture")->click();
-	} else {
-		for (std::size_t i = 0; i < aperturePixels.size(); ++i) {
-			const std::array names{"Editor.Left", "Editor.Top", "Editor.Right", "Editor.Bottom"};
-			find<QDoubleSpinBox>(dialog, names[i])->setValue(aperturePixels[i]);
-		}
-	}
-	applyEditor(dialog);
 }
 
 void drive(const SceneEntry &scene, const LinkConfig &link, Endpoint driver, obs_sceneitem_t *item, int step)
@@ -350,317 +228,6 @@ void recordFixture(const SceneEntry &scene, const LinkConfig &link, obs_sceneite
 	}();
 	require(!file.isEmpty() && QFileInfo(file).size() > 20000, "synthetic local recording written");
 	report("Local synthetic recording verified: " + file);
-}
-
-QString resultDirectory()
-{
-	return QFileInfo(qEnvironmentVariable("OBS_SOURCE_LINK_PROBE_RESULTS")).absolutePath();
-}
-
-QImage renderScene(obs_source_t *source)
-{
-	const auto latest = [] {
-		auto *path = obs_frontend_get_last_screenshot();
-		const auto result = QString::fromUtf8(path);
-		bfree(path);
-		return result;
-	};
-	const auto previous = latest();
-	config_set_string(obs_frontend_get_profile_config(), "SimpleOutput", "FilePath",
-			  resultDirectory().toUtf8().constData());
-	obs_frontend_take_source_screenshot(source);
-	QImage rendered;
-	require(wait([&] { return latest() != previous && rendered.load(latest()); }, 2500),
-		"OBS rendered screenshot received");
-	return rendered;
-}
-
-// Renders a dark frame with antialiased opening edges over white. Any bright pixel inside
-// the frame is background showing between the content and the border.
-void runSeam(QWidget *panel)
-{
-	const auto name = ("Source Link Seam " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
-	require(obs_frontend_add_scene_collection(name.constData()), "fresh seam collection created");
-	settle();
-	auto scenes = frontendScenes();
-	const auto at = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
-	require(at != scenes.end(), "seam scene resolves");
-	auto *scene = obs_scene_from_source(at->source.get());
-
-	DataRef white{obs_data_create()};
-	obs_data_set_int(white.get(), "color", 0xFFFFFFFF);
-	obs_data_set_int(white.get(), "width", 1920);
-	obs_data_set_int(white.get(), "height", 1080);
-	SourceRef background{obs_source_create("color_source", "Seam Background", white.get(), nullptr)};
-	require(background && obs_scene_add(scene, background.get()), "white background added");
-
-	QImage artwork(1000, 600, QImage::Format_ARGB32);
-	for (int y = 0; y < artwork.height(); ++y)
-		for (int x = 0; x < artwork.width(); ++x) {
-			const int inside = std::min({x - 100, 949 - x, y - 120, 539 - y});
-			artwork.setPixel(x, y, qRgba(20, 20, 20, inside > 0 ? 0 : inside == 0 ? 150 : 255));
-		}
-	const auto artworkPath = resultDirectory() + "/seam-frame.png";
-	require(artwork.save(artworkPath), "antialiased frame written");
-	auto *content = image(scene, "Seam Content", "solid-640x480.png");
-	auto *frame = image(scene, "Seam Frame", "frame-1000x600.png");
-	auto *frameSource = obs_sceneitem_get_source(frame);
-	DataRef artworkSettings{obs_data_create()};
-	obs_data_set_string(artworkSettings.get(), "file", artworkPath.toUtf8().constData());
-	obs_source_update(frameSource, artworkSettings.get());
-	settle(150);
-
-	auto *dialog = editor(panel, "addLink");
-	choose(find<QComboBox>(dialog, "contentEndpoint"), "Seam Content");
-	choose(find<QComboBox>(dialog, "frameEndpoint"), "Seam Frame");
-	find<QPushButton>(dialog, "detectAperture")->click();
-	applyEditor(dialog);
-
-	const auto link = config(*at, content, frame);
-	const auto brightPixels = [&](double overlap, double thickness) {
-		auto *edit = editor(panel, "editLink");
-		find<QDoubleSpinBox>(edit, "contentOverlap")->setValue(overlap);
-		find<QDoubleSpinBox>(edit, "borderScale")->setValue(thickness);
-		applyEditor(edit);
-		int bright = 0;
-		int step = 0;
-		for (const float scale : {.37f, .5284f, .79f}) {
-			transform(content, 500.5f + static_cast<float>(step), 300.25f, scale, scale * 1.1f,
-				  step == 2 ? 9.f : 0.f, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
-			++step;
-			settle(120);
-			const auto rendered = renderScene(at->source.get());
-			const auto outer = inspect(&*at, link)[1].pose;
-			for (int y = 0; y < rendered.height(); ++y)
-				for (int x = 0; x < rendered.width(); ++x) {
-					const Vec2 local = Vec2{x + .5, y + .5} - outer.origin;
-					const double u = local.x * outer.xAxis.x + local.y * outer.xAxis.y;
-					const double v = local.x * outer.yAxis.x + local.y * outer.yAxis.y;
-					if (std::min({u, v, outer.width - u, outer.height - v}) < 3)
-						continue;
-					const auto pixel = rendered.pixel(x, y);
-					bright += std::min({qRed(pixel), qGreen(pixel), qBlue(pixel)}) > 70;
-				}
-		}
-		report(QString("Seam overlap=%1 thickness=%2% brightPixels=%3").arg(overlap).arg(thickness).arg(bright));
-		return bright;
-	};
-	require(brightPixels(0, 100) > 0, "exact fit exposes the background, so the check can fail");
-	require(brightPixels(defaultOverlap, 100) == 0, "default overlap hides the background");
-	require(brightPixels(defaultOverlap, 60) == 0, "default overlap hides the background with a managed border");
-
-	SourceRef filter{obs_source_get_filter_by_name(frameSource, "Source Link Border")};
-	require(filter != nullptr, "managed border filter attached");
-	std::atomic<int> updates{};
-	const auto counted = [](void *opaque, calldata_t *) {
-		++*static_cast<std::atomic<int> *>(opaque);
-	};
-	auto *signals_ = obs_source_get_signal_handler(filter.get());
-	signal_handler_connect(signals_, "update", counted, &updates);
-	settle(800);
-	signal_handler_disconnect(signals_, "update", counted, &updates);
-	report(QString("Idle border filter updates in 800 ms: %1").arg(updates.load()));
-	require(updates == 0, "idle links leave the border filter alone");
-}
-
-// Drives the Quick placement controls. The fixture frame is opaque to its outer edge, so
-// the visible pair bounds equal the frame box.
-void runPlacement(QWidget *panel)
-{
-	const auto name = ("Source Link Placement " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
-	require(obs_frontend_add_scene_collection(name.constData()), "fresh placement collection created");
-	settle();
-	auto scenes = frontendScenes();
-	const auto at = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
-	require(at != scenes.end(), "placement scene resolves");
-	auto *scene = obs_scene_from_source(at->source.get());
-	auto *content = image(scene, "Placed Content", "content-1920x1080.png");
-	auto *frame = image(scene, "Placed Frame", "frame-1000x600.png");
-	transform(content, 700, 400, .25f, .25f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
-	settle();
-	addLink(panel, "Placed Content", "Placed Frame");
-
-	auto *pad = find<QWidget>(panel, "placementPad");
-	auto *width = find<QSpinBox>(panel, "placementWidthSpin");
-	auto *height = find<QSpinBox>(panel, "placementHeightSpin");
-	auto *lock = find<QCheckBox>(panel, "placementLockRatio");
-	auto *margin = find<QSpinBox>(panel, "placementMargin");
-	auto link = config(*at, content, frame);
-	const Vec2 frameSource{1000, 600};
-	const auto press = [pad](Qt::Key key) {
-		QKeyEvent event(QEvent::KeyPress, key, Qt::NoModifier);
-		QCoreApplication::sendEvent(pad, &event);
-	};
-	const auto check = [&](Vec2 corner, bool farCorner, const char *text) {
-		settle(320);
-		const auto pair = inspect(&*at, link);
-		const auto at3 = corners(pair[1].pose)[farCorner ? 3 : 0];
-		require(std::hypot(at3.x - corner.x, at3.y - corner.y) < 1, text);
-		const auto expected = solve(link, Endpoint::Frame, pair[1].pose, frameSource);
-		require(expected && samePose(pair[0].pose, *expected, 1.0), "placed pair stays aligned");
-		require(find<QTreeWidget>(panel, "sourceLinkTable")->topLevelItem(0)->text(4) == "Active",
-			"placed link stays active");
-		return pair[1].pose;
-	};
-	for (const int direction : {0, 1, 2}) {
-		auto *dialog = editor(panel, "editLink");
-		find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(direction);
-		applyEditor(dialog);
-		margin->setValue(0);
-		lock->setChecked(true);
-		press(Qt::Key_Home);
-		const auto before = check({0, 0}, false, "Home places the pair top-left");
-		press(Qt::Key_End);
-		check({1920, 1080}, true, "End places the pair bottom-right");
-		width->setValue(50);
-		const auto uniform = check({1920, 1080}, true, "uniform resize stays pinned");
-		// Fit targets the limiting axis exactly. The constant overlap leaves the other axis
-		// slightly off proportion, well below the control's 1% (19 px) step.
-		require(std::abs(uniform.width - 960) < 5 && width->value() == 50,
-			"uniform resize reaches the requested width");
-		if (!link.preserveCorners)
-			require(std::abs(uniform.width / uniform.height - before.width / before.height) < .05,
-				"uniform resize keeps the ratio");
-		lock->setChecked(false);
-		link.preserveCorners = true;
-		height->setValue(70);
-		const auto free = check({1920, 1080}, true, "independent resize stays pinned");
-		require(std::abs(free.height - 756) < 1.5 && std::abs(free.width - 960) < 10,
-			"independent resize reaches the requested size");
-		margin->setValue(40);
-		press(Qt::Key_Home);
-		check({40, 40}, false, "margin offsets the pair");
-	}
-	report("Quick placement, uniform and independent resize and margin passed in all directions");
-
-	// A padded frame with a soft outer edge must still cover the canvas sides it is docked to.
-	DataRef white{obs_data_create()};
-	obs_data_set_int(white.get(), "color", 0xFFFFFFFF);
-	obs_data_set_int(white.get(), "width", 1920);
-	obs_data_set_int(white.get(), "height", 1080);
-	SourceRef background{obs_source_create("color_source", "Edge Background", white.get(), nullptr)};
-	auto *backgroundItem = background ? obs_scene_add(scene, background.get()) : nullptr;
-	require(backgroundItem != nullptr, "white background added");
-	obs_sceneitem_set_order(backgroundItem, OBS_ORDER_MOVE_BOTTOM);
-	QImage artwork(1000, 600, QImage::Format_ARGB32);
-	for (int y = 0; y < artwork.height(); ++y)
-		for (int x = 0; x < artwork.width(); ++x) {
-			const int dx = std::max({64 - x, x - 935, 0}), dy = std::max({64 - y, y - 535, 0});
-			const int outer = std::min({x - 40, 959 - x, y - 40, 559 - y,
-						    static_cast<int>(std::floor(24 - std::hypot(dx, dy)))});
-			const int inside = std::min({x - 100, 899 - x, y - 100, 499 - y});
-			artwork.setPixel(x, y, qRgba(20, 20, 20, outer < 0 || inside >= 0 ? 0 : outer == 0 ? 64 : 255));
-		}
-	const auto artworkPath = resultDirectory() + "/edge-frame.png";
-	require(artwork.save(artworkPath), "padded frame written");
-	DataRef artworkSettings{obs_data_create()};
-	obs_data_set_string(artworkSettings.get(), "file", artworkPath.toUtf8().constData());
-	obs_source_update(obs_sceneitem_get_source(frame), artworkSettings.get());
-	settle(150);
-	auto *dialog = editor(panel, "editLink");
-	find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(0);
-	find<QPushButton>(dialog, "detectAperture")->click();
-	applyEditor(dialog);
-	margin->setValue(0);
-	lock->setChecked(true);
-	settle(2200); // The frame image is rechecked at most every two seconds.
-	for (const int size : {23, 31, 42, 57}) {
-		width->setValue(size);
-		for (const bool end : {false, true}) {
-			press(end ? Qt::Key_End : Qt::Key_Home);
-			settle(320);
-			const auto rendered = renderScene(at->source.get());
-			const int x = end ? rendered.width() - 1 : 0;
-			const int y = end ? rendered.height() - 1 : 0;
-			int bright = 0;
-			for (int i = 40; i < 200; ++i) { // Past the rounded corner.
-				bright += qRed(rendered.pixel(x, end ? y - i : i)) > 70;
-				bright += qRed(rendered.pixel(end ? x - i : i, y)) > 70;
-			}
-			report(QString("Edge size=%1% end=%2 brightPixels=%3").arg(size).arg(end).arg(bright));
-			require(bright == 0, "docked frame covers the canvas sides it touches");
-		}
-	}
-
-	// A second scene shows the same frame source in the opposite corner.
-	const std::unique_ptr<obs_scene_t, decltype(&obs_scene_release)> other{
-		obs_scene_create_private("Opposite Corner"), &obs_scene_release};
-	require(other && obs_scene_add(other.get(), background.get()), "second scene created");
-	auto *opposite = obs_scene_add(other.get(), obs_sceneitem_get_source(frame));
-	require(opposite != nullptr, "shared frame added to the second scene");
-	lock->setChecked(true);
-	width->setValue(31);
-	const auto style = [&](int radius, bool fill) {
-		auto *edit = editor(panel, "editLink");
-		find<QDoubleSpinBox>(edit, "cornerRadius")->setValue(radius);
-		find<QCheckBox>(edit, "fillEdgeCorners")->setChecked(fill);
-		applyEditor(edit);
-		settle(320);
-	};
-	// Counts background pixels in a 12 pixel square inside each corner of the visible frame.
-	const auto exposed = [&](obs_source_t *target) {
-		const auto rendered = renderScene(target);
-		int x0 = rendered.width(), x1 = -1, y0 = rendered.height(), y1 = -1;
-		for (int y = 0; y < rendered.height(); ++y)
-			for (int x = 0; x < rendered.width(); ++x)
-				if (qRed(rendered.pixel(x, y)) < 40) {
-					x0 = std::min(x0, x);
-					x1 = std::max(x1, x);
-					y0 = std::min(y0, y);
-					y1 = std::max(y1, y);
-				}
-		require(x1 > x0 && y1 > y0, "rendered frame found");
-		std::array<int, 4> counts{};
-		for (int i = 0; i < 4; ++i)
-			for (int v = 0; v < 12; ++v)
-				for (int u = 0; u < 12; ++u) {
-					const int x = i % 2 ? x1 - u : x0 + u;
-					const int y = i / 2 ? y1 - v : y0 + v;
-					counts[i] += qRed(rendered.pixel(x, y)) > 70;
-				}
-		report(QString("Corner background pixels: %1 %2 %3 %4")
-			       .arg(counts[0])
-			       .arg(counts[1])
-			       .arg(counts[2])
-			       .arg(counts[3]));
-		return counts;
-	};
-	auto *mainScene = at->source.get();
-	style(-1, false);
-	press(Qt::Key_Home);
-	settle(320);
-	const auto original = exposed(mainScene);
-	require(std::ranges::all_of(original, [](int count) { return count > 0; }),
-		"rounded artwork exposes the background, so the check can fail");
-	obs_transform_info placed{};
-	obs_sceneitem_get_info2(frame, &placed);
-	style(-1, true);
-	const auto filled = exposed(mainScene);
-	require(!filled[0] && !filled[1] && !filled[2] && filled[3] == original[3],
-		"only corners at a canvas edge are filled");
-	obs_transform_info after{};
-	obs_sceneitem_get_info2(frame, &after);
-	require(after.pos.x == placed.pos.x && after.pos.y == placed.pos.y && after.scale.x == placed.scale.x &&
-			after.scale.y == placed.scale.y,
-		"filling corners does not move or resize the frame");
-	after.pos.x = 1920 - 959 * after.scale.x + .5f;
-	after.pos.y = 1080 - 559 * after.scale.y + .5f;
-	obs_sceneitem_set_info2(opposite, &after);
-	settle();
-	const auto mirrored = exposed(obs_scene_get_source(other.get()));
-	require(mirrored[0] > 0 && !mirrored[1] && !mirrored[2] && !mirrored[3],
-		"a shared frame gets its own corners in every scene");
-	style(0, false);
-	require(exposed(mainScene) == std::array<int, 4>{}, "radius 0 straightens every corner");
-	style(20, false);
-	const auto round = exposed(mainScene);
-	require(std::ranges::all_of(round, [&](int count) { return count > original[0]; }),
-		"a larger radius rounds every corner further");
-	style(20, true);
-	const auto mixed = exposed(mainScene);
-	require(!mixed[0] && !mixed[1] && !mixed[2] && mixed[3] == round[3], "filling overrides the radius at edges");
-	style(-1, false);
-	require(exposed(mainScene) == original, "original corners return");
 }
 
 void dockSizes(QDockWidget *dock)
@@ -892,13 +459,8 @@ struct TransformCounter {
 
 void runStress(QWidget *panel)
 {
-	const auto name = ("Source Link Stress " + QString::number(QDateTime::currentMSecsSinceEpoch())).toUtf8();
-	require(obs_frontend_add_scene_collection(name.constData()), "fresh stress collection created");
-	settle();
-	auto scenes = frontendScenes();
-	const auto current = std::ranges::find(scenes, editedScene(), &SceneEntry::uuid);
-	require(current != scenes.end(), "stress scene resolves");
-	auto *scene = obs_scene_from_source(current->source.get());
+	const TestScene test("Stress");
+	auto *scene = test.scene;
 	std::vector<std::pair<LinkConfig, obs_sceneitem_t *>> pairs;
 	for (int i = 0; i < 20; ++i) {
 		const auto n = QString::number(i);
@@ -912,19 +474,19 @@ void runStress(QWidget *panel)
 		transform(frame, x, y, .2f, .2f, 0, OBS_ALIGN_LEFT | OBS_ALIGN_TOP);
 		settle(5);
 		addLink(panel, a, b);
-		pairs.emplace_back(config(*current, content, frame), content);
+		pairs.emplace_back(config(*test.entry, content, frame), content);
 	}
 	require(find<QTreeWidget>(panel, "sourceLinkTable")->topLevelItemCount() == 20, "20 links installed");
 	const auto aligned = [&] {
 		return std::ranges::all_of(pairs, [&](const auto &entry) {
-			const auto pose = inspect(&*current, entry.first);
+			const auto pose = inspect(test.entry, entry.first);
 			const auto expected = solve(entry.first, Endpoint::Frame, pose[1].pose);
 			return expected && samePose(pose[0].pose, *expected, 1.0);
 		});
 	};
 	require(wait(aligned), "initial stress alignment");
 	settle(250);
-	TransformCounter notifications(current->source.get());
+	TransformCounter notifications(test.entry->source.get());
 	settle(500);
 	require(notifications.count == 0, "no idle transform writes before stress");
 
@@ -1020,6 +582,10 @@ void run()
 			runPlacement(panel);
 		if (mode == "seam")
 			runSeam(panel);
+		if (mode == "corners")
+			runCorners(panel);
+		if (mode == "gallery")
+			runGallery(panel);
 		if (mode == "stress")
 			runStress(panel);
 		if (mode == "restore") {
