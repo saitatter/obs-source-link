@@ -532,6 +532,53 @@ void runPlacement(QWidget *panel)
 		check({40, 40}, false, "margin offsets the pair");
 	}
 	report("Quick placement, uniform and independent resize and margin passed in all directions");
+
+	// A padded frame with a soft outer edge must still cover the canvas sides it is docked to.
+	DataRef white{obs_data_create()};
+	obs_data_set_int(white.get(), "color", 0xFFFFFFFF);
+	obs_data_set_int(white.get(), "width", 1920);
+	obs_data_set_int(white.get(), "height", 1080);
+	SourceRef background{obs_source_create("color_source", "Edge Background", white.get(), nullptr)};
+	auto *backgroundItem = background ? obs_scene_add(scene, background.get()) : nullptr;
+	require(backgroundItem != nullptr, "white background added");
+	obs_sceneitem_set_order(backgroundItem, OBS_ORDER_MOVE_BOTTOM);
+	QImage artwork(1000, 600, QImage::Format_ARGB32);
+	for (int y = 0; y < artwork.height(); ++y)
+		for (int x = 0; x < artwork.width(); ++x) {
+			const int outer = std::min({x - 40, 959 - x, y - 40, 559 - y});
+			const int inside = std::min({x - 100, 899 - x, y - 100, 499 - y});
+			artwork.setPixel(x, y, qRgba(20, 20, 20, outer < 0 || inside >= 0 ? 0 : outer == 0 ? 64 : 255));
+		}
+	const auto artworkPath = resultDirectory() + "/edge-frame.png";
+	require(artwork.save(artworkPath), "padded frame written");
+	DataRef artworkSettings{obs_data_create()};
+	obs_data_set_string(artworkSettings.get(), "file", artworkPath.toUtf8().constData());
+	obs_source_update(obs_sceneitem_get_source(frame), artworkSettings.get());
+	settle(150);
+	auto *dialog = editor(panel, "editLink");
+	find<QComboBox>(dialog, "linkDirection")->setCurrentIndex(0);
+	find<QPushButton>(dialog, "detectAperture")->click();
+	applyEditor(dialog);
+	margin->setValue(0);
+	lock->setChecked(true);
+	settle(2200); // The frame image is rechecked at most every two seconds.
+	for (const int size : {23, 31, 42, 57}) {
+		width->setValue(size);
+		for (const bool end : {false, true}) {
+			press(end ? Qt::Key_End : Qt::Key_Home);
+			settle(320);
+			const auto rendered = renderScene(at->source.get());
+			const int x = end ? rendered.width() - 1 : 0;
+			const int y = end ? rendered.height() - 1 : 0;
+			int bright = 0;
+			for (int i = 20; i < 200; ++i) {
+				bright += qRed(rendered.pixel(x, end ? y - i : i)) > 70;
+				bright += qRed(rendered.pixel(end ? x - i : i, y)) > 70;
+			}
+			report(QString("Edge size=%1% end=%2 brightPixels=%3").arg(size).arg(end).arg(bright));
+			require(bright == 0, "docked frame covers the canvas sides it touches");
+		}
+	}
 }
 
 void dockSizes(QDockWidget *dock)

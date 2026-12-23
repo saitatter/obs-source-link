@@ -647,9 +647,12 @@ QString FrontendController::commitEdit(const std::string &id, PairEdit &edit, Ve
 				       std::optional<std::array<int, 4>> contentCrop)
 {
 	const auto bounds = pairVisualBounds(edit.config, edit.poses, sourceSize(edit.current[1]));
-	const auto delta = placementDelta(bounds, edit.canvas, anchor, margin);
+	auto delta = placementDelta(bounds, edit.canvas, anchor, margin);
 	if (!delta)
 		return label("Error.Geometry");
+	const Bounds placed{bounds.minX + delta->x, bounds.minY + delta->y, bounds.maxX + delta->x,
+			    bounds.maxY + delta->y};
+	*delta = *delta + edgeNudge(placed, edit.canvas, edit.poses[1].origin + *delta);
 	for (auto &pose : edit.poses) {
 		pose = translatePose(pose, *delta);
 		if (!validPose(pose))

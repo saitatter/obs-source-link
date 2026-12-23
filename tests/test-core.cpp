@@ -495,6 +495,49 @@ void placement()
 	CHECK(bl && near(paddedFrame.origin.x + bl->x, -50.0) && near(visBounds.minX + bl->x, 0.0) &&
 	      near(visBounds.maxY + bl->y, 1080.0));
 
+	// Antialiased edges and faint stray pixels outside the solid border are skipped.
+	constexpr uint32_t softW = 320, softH = 256;
+	std::vector<uint8_t> soft(softW * softH, 0);
+	const auto fill = [&](uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint8_t value) {
+		for (uint32_t y = y0; y < y1; ++y)
+			for (uint32_t x = x0; x < x1; ++x)
+				soft[static_cast<std::size_t>(y) * softW + x] = value;
+	};
+	fill(19, 29, 300, 201, 64);
+	fill(20, 30, 299, 200, 250);
+	fill(60, 201, 90, 203, 26);
+	const auto solidOuter = detectOpaqueOuterInsets(soft.data(), softW, softH);
+	CHECK(solidOuter && near(solidOuter->left * softW, 20) && near(solidOuter->top * softH, 30) &&
+	      near(solidOuter->right * softW, 21) && near(solidOuter->bottom * softH, 56));
+	// An evenly translucent frame keeps its own edge.
+	std::ranges::fill(soft, uint8_t{0});
+	fill(20, 30, 299, 200, 90);
+	const auto glass = detectOpaqueOuterInsets(soft.data(), softW, softH);
+	CHECK(glass && near(glass->left * softW, 20) && near(glass->bottom * softH, 56));
+
+	// After the half-pixel rounding in OBS, the visible edge still covers the canvas side it touches.
+	const auto obsRound = [](double value) {
+		return std::floor(value * 2 + 0.5) / 2;
+	};
+	for (int step = 0; step < 200; ++step) {
+		const double scale = 0.3 + step * 0.0037;
+		const Pose box{{37.3, 21.9}, {1, 0}, {0, 1}, softW * scale, softH * scale};
+		const auto visible = insetPose(box, *solidOuter);
+		const auto edges = combinedBounds(visible, visible);
+		for (const double side : {0.0, 1.0}) {
+			auto move = *placementDelta(edges, canvas, {side, side}, 0.0);
+			const Bounds placed{edges.minX + move.x, edges.minY + move.y, edges.maxX + move.x,
+					    edges.maxY + move.y};
+			move = move + edgeNudge(placed, canvas, box.origin + move);
+			const Vec2 shift{obsRound(box.origin.x + move.x) - box.origin.x,
+					 obsRound(box.origin.y + move.y) - box.origin.y};
+			const double gapX = side == 0.0 ? edges.minX + shift.x : canvas.x - edges.maxX - shift.x;
+			const double gapY = side == 0.0 ? edges.minY + shift.y : canvas.y - edges.maxY - shift.y;
+			CHECK(gapX < 1e-5 && gapX > -0.51 && gapY < 1e-5 && gapY > -0.51);
+		}
+	}
+	CHECK(edgeNudge({40, 40, 100, 100}, canvas, {30.3, 30.3}).x == 0);
+
 	// Uniform scaling preserves aspect ratio and stays pinned to anchor + margin.
 	const Pose scaledFrame = scalePoseXY(frame, 1.5, 1.5);
 	CHECK(near(scaledFrame.width, 540.0) && near(scaledFrame.height, 300.0));

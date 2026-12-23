@@ -401,6 +401,40 @@ std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t wid
 	}
 	if (!found)
 		return {};
+
+	// Mean alpha of the visible pixels in a line, so the shape of the frame does not matter.
+	const auto lineAlpha = [&](bool column, uint32_t line) {
+		uint64_t sum = 0, visible = 0;
+		for (uint32_t i = column ? minY : minX, end = column ? maxY : maxX; i <= end; ++i) {
+			const auto value = column ? alpha[static_cast<std::size_t>(i) * width + line]
+						  : alpha[static_cast<std::size_t>(line) * width + i];
+			if (value >= threshold) {
+				sum += value;
+				++visible;
+			}
+		}
+		return visible ? static_cast<double>(sum) / static_cast<double>(visible) : 0.0;
+	};
+	// Lines to skip from one side. The depth limit keeps wide glows and shadows from being cut off.
+	const auto softLines = [&](bool column, uint32_t first, uint32_t last, bool backwards) {
+		const uint32_t depth = std::min(last - first, std::max(2u, (column ? width : height) / 64));
+		std::vector<double> lines;
+		for (uint32_t i = 0; i <= depth; ++i)
+			lines.push_back(lineAlpha(column, backwards ? last - i : first + i));
+		const double solid = 0.8 * std::ranges::max(lines);
+		return static_cast<uint32_t>(
+			std::ranges::find_if(lines, [solid](double value) { return value >= solid; }) - lines.begin());
+	};
+	const auto left = softLines(true, minX, maxX, false), right = softLines(true, minX, maxX, true);
+	const auto top = softLines(false, minY, maxY, false), bottom = softLines(false, minY, maxY, true);
+	if (left + right <= maxX - minX) {
+		minX += left;
+		maxX -= right;
+	}
+	if (top + bottom <= maxY - minY) {
+		minY += top;
+		maxY -= bottom;
+	}
 	const Insets result{static_cast<double>(minX) / width, static_cast<double>(minY) / height,
 			    static_cast<double>(width - 1 - maxX) / width,
 			    static_cast<double>(height - 1 - maxY) / height};
@@ -501,6 +535,20 @@ std::optional<Vec2> placementDelta(const Bounds &pairBounds, Vec2 canvasSize, Ve
 	    !within(targetMinY + pairBounds.height()))
 		return {};
 	return Vec2{targetMinX - pairBounds.minX, targetMinY - pairBounds.minY};
+}
+
+Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin)
+{
+	const auto axis = [](double low, double high, double size, double origin) {
+		const bool atStart = std::abs(low) < 1e-6;
+		const bool atEnd = std::abs(high - size) < 1e-6;
+		if (atStart == atEnd)
+			return 0.0;
+		// The small tolerance keeps a position already on the grid from moving a whole step.
+		return (atStart ? std::floor(origin * 2 + 1e-6) : std::ceil(origin * 2 - 1e-6)) / 2 - origin;
+	};
+	return {axis(placedBounds.minX, placedBounds.maxX, canvasSize.x, frameOrigin.x),
+		axis(placedBounds.minY, placedBounds.maxY, canvasSize.y, frameOrigin.y)};
 }
 
 Vec2 normalizedPlacement(const Bounds &pairBounds, Vec2 canvasSize, double margin)

@@ -31,6 +31,7 @@ std::optional<Pose> solve(const LinkConfig &link, Endpoint driver, const Pose &p
 std::optional<Insets> capture(const Pose &content, const Pose &frame);
 std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t width, uint32_t height,
 						uint8_t threshold = 128);
+// Skips soft pixels outside the first solid line of each side.
 std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t width, uint32_t height,
 					      uint8_t threshold = 24);
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop);
@@ -41,6 +42,9 @@ Pose insetPose(const Pose &pose, Insets normalizedInsets);
 Bounds combinedBounds(const Pose &a, const Pose &b);
 std::optional<Vec2> placementDelta(const Bounds &pairBounds, Vec2 canvasSize, Vec2 normalizedAnchor,
 				   double margin = 0.0);
+// OBS rounds item positions to half pixels. Rounds the frame outwards instead at canvas sides
+// the placed pair touches, so no background shows there.
+Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin);
 Vec2 normalizedPlacement(const Bounds &pairBounds, Vec2 canvasSize, double margin = 0.0);
 double fitPercent(const Bounds &pairBounds, Vec2 canvasSize, double margin = 0.0);
 std::optional<double> fitScaleFactor(const Bounds &pairBounds, Vec2 canvasSize, double targetPercent,
