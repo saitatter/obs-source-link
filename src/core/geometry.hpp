@@ -52,7 +52,9 @@ std::optional<Vec2> placementDelta(const Bounds &pairBounds, Vec2 canvasSize, Ve
 				   double margin = 0.0);
 // OBS rounds item positions to half pixels. Rounds the frame outwards instead at canvas sides
 // the placed pair touches, so no background shows there.
-Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin);
+// texel is the size of one frame pixel on the canvas. Enlarged frames blend soft neighbors into
+// the solid edge, which has to move further out.
+Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin, Vec2 texel = {});
 Vec2 normalizedPlacement(const Bounds &pairBounds, Vec2 canvasSize, double margin = 0.0);
 double fitPercent(const Bounds &pairBounds, Vec2 canvasSize, double margin = 0.0);
 std::optional<double> fitScaleFactor(const Bounds &pairBounds, Vec2 canvasSize, double targetPercent,

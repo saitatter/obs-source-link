@@ -656,7 +656,9 @@ QString FrontendController::commitEdit(const std::string &id, PairEdit &edit, Ve
 		return label("Error.Geometry");
 	const Bounds placed{bounds.minX + delta->x, bounds.minY + delta->y, bounds.maxX + delta->x,
 			    bounds.maxY + delta->y};
-	*delta = *delta + edgeNudge(placed, edit.canvas, edit.poses[1].origin + *delta);
+	const auto frameSize = sourceSize(edit.current[1]);
+	const Vec2 texel{edit.poses[1].width / frameSize.x, edit.poses[1].height / frameSize.y};
+	*delta = *delta + edgeNudge(placed, edit.canvas, edit.poses[1].origin + *delta, texel);
 	for (auto &pose : edit.poses) {
 		pose = translatePose(pose, *delta);
 		if (!validPose(pose))

@@ -594,18 +594,21 @@ std::optional<Vec2> placementDelta(const Bounds &pairBounds, Vec2 canvasSize, Ve
 	return Vec2{targetMinX - pairBounds.minX, targetMinY - pairBounds.minY};
 }
 
-Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin)
+Vec2 edgeNudge(const Bounds &placedBounds, Vec2 canvasSize, Vec2 frameOrigin, Vec2 texel)
 {
-	const auto axis = [](double low, double high, double size, double origin) {
+	const auto axis = [](double low, double high, double size, double origin, double pixel) {
 		const bool atStart = std::abs(low) < 1e-6;
 		const bool atEnd = std::abs(high - size) < 1e-6;
 		if (atStart == atEnd)
 			return 0.0;
+		const double bleed = std::max(0.0, (pixel - 1) / 2);
 		// The small tolerance keeps a position already on the grid from moving a whole step.
-		return (atStart ? std::floor(origin * 2 + 1e-6) : std::ceil(origin * 2 - 1e-6)) / 2 - origin;
+		return (atStart ? std::floor((origin - bleed) * 2 + 1e-6) : std::ceil((origin + bleed) * 2 - 1e-6)) /
+			       2 -
+		       origin;
 	};
-	return {axis(placedBounds.minX, placedBounds.maxX, canvasSize.x, frameOrigin.x),
-		axis(placedBounds.minY, placedBounds.maxY, canvasSize.y, frameOrigin.y)};
+	return {axis(placedBounds.minX, placedBounds.maxX, canvasSize.x, frameOrigin.x, texel.x),
+		axis(placedBounds.minY, placedBounds.maxY, canvasSize.y, frameOrigin.y, texel.y)};
 }
 
 Vec2 normalizedPlacement(const Bounds &pairBounds, Vec2 canvasSize, double margin)

@@ -539,6 +539,19 @@ void placement()
 	CHECK((cornerRadii(docked, canvas, {}, false) == Radii{}));
 	CHECK((cornerRadii({{{1700, 900}, {1920, 900}, {1700, 1079.5}, {1920, 1079.5}}}, canvas, 5.0, true) ==
 	       Radii{5.0, 0.0, 0.0, 0.0}));
+	CHECK(!detectFrameEdges(nullptr, softW, softH) && !detectFrameEdges(soft.data(), 0, softH));
+	// Fully transparent artwork has no edge. A single pixel or line has no rounding.
+	std::ranges::fill(soft, uint8_t{0});
+	CHECK(!detectFrameEdges(soft.data(), softW, softH));
+	soft[100 * softW + 50] = 255;
+	CHECK(detectFrameEdges(soft.data(), softW, softH)->rounding == Vec2{});
+	// The measured rounding stays within a quarter of the artwork, even for an ellipse.
+	for (int y = 0; y < static_cast<int>(softH); ++y)
+		for (int x = 0; x < static_cast<int>(softW); ++x)
+			soft[static_cast<std::size_t>(y) * softW + static_cast<std::size_t>(x)] =
+				std::hypot((x + 0.5) / softW - 0.5, (y + 0.5) / softH - 0.5) <= 0.5 ? 255 : 0;
+	const auto ellipse = detectFrameEdges(soft.data(), softW, softH);
+	CHECK(ellipse && ellipse->rounding.x * softW <= softH / 4.0 && ellipse->rounding.y <= 0.25);
 	// The largest radius passes exactly through the content corner.
 	const double covering = coveringRadius({12, 9});
 	CHECK(near(covering - std::hypot(covering - 12, covering - 9), 0) && coveringRadius({-1, 5}) == 5);
@@ -567,6 +580,10 @@ void placement()
 		}
 	}
 	CHECK(edgeNudge({40, 40, 100, 100}, canvas, {30.3, 30.3}).x == 0);
+	// An enlarged frame moves out until the last canvas pixel samples only solid frame pixels.
+	CHECK(edgeNudge({0, 0, 900, 700}, canvas, {-40, -60}, {0.5, 1}) == Vec2{});
+	CHECK((edgeNudge({0, 0, 900, 700}, canvas, {-40, -60}, {2, 3}) == Vec2{-0.5, -1}));
+	CHECK((edgeNudge({1020, 380, 1920, 1080}, canvas, {1000, 350}, {2, 3}) == Vec2{0.5, 1}));
 
 	// Uniform scaling preserves aspect ratio and stays pinned to anchor + margin.
 	const Pose scaledFrame = scalePoseXY(frame, 1.5, 1.5);
