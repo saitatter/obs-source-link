@@ -515,6 +515,36 @@ void placement()
 	const auto glass = detectOpaqueOuterInsets(soft.data(), softW, softH);
 	CHECK(glass && near(glass->left * softW, 20) && near(glass->bottom * softH, 56));
 
+	// Corner rounding is measured from the artwork.
+	CHECK(detectFrameEdges(soft.data(), softW, softH)->rounding == Vec2{});
+	std::ranges::fill(soft, uint8_t{0});
+	for (int y = 30; y < 200; ++y)
+		for (int x = 20; x < 299; ++x) {
+			const double dx = std::max({40 - x - 0.5, x + 0.5 - 279, 0.0});
+			const double dy = std::max({50 - y - 0.5, y + 0.5 - 180, 0.0});
+			if (std::hypot(dx, dy) <= 20)
+				soft[static_cast<std::size_t>(y) * softW + static_cast<std::size_t>(x)] = 255;
+		}
+	const auto edges = detectFrameEdges(soft.data(), softW, softH);
+	CHECK(edges && near(edges->outer.left * softW, 20) && near(edges->outer.bottom * softH, 56));
+	CHECK(edges->rounding.x * softW > 12 && edges->rounding.x * softW < 20 &&
+	      near(edges->rounding.x * softW, edges->rounding.y * softH));
+
+	// Only corners at a canvas edge are filled; the others follow the chosen radius.
+	const std::array<Vec2, 4> docked{{{-0.4, 0.3}, {300, 0.3}, {-0.4, 200}, {300, 200}}};
+	using Radii = std::array<std::optional<double>, 4>;
+	CHECK((cornerRadii(docked, canvas, {}, true) == Radii{0.0, 0.0, 0.0, std::nullopt}));
+	CHECK((cornerRadii(docked, canvas, 12.0, true) == Radii{0.0, 0.0, 0.0, 12.0}));
+	CHECK((cornerRadii(docked, canvas, 12.0, false) == Radii{12.0, 12.0, 12.0, 12.0}));
+	CHECK((cornerRadii(docked, canvas, {}, false) == Radii{}));
+	CHECK((cornerRadii({{{1700, 900}, {1920, 900}, {1700, 1079.5}, {1920, 1079.5}}}, canvas, 5.0, true) ==
+	       Radii{5.0, 0.0, 0.0, 0.0}));
+	// The largest radius passes exactly through the content corner.
+	const double covering = coveringRadius({12, 9});
+	CHECK(near(covering - std::hypot(covering - 12, covering - 9), 0) && coveringRadius({-1, 5}) == 5);
+	CHECK(validCornerRadius({}) && validCornerRadius(0.0) && !validCornerRadius(-1.0) &&
+	      !validCornerRadius(maximumCornerRadius + 1));
+
 	// After the half-pixel rounding in OBS, the visible edge still covers the canvas side it touches.
 	const auto obsRound = [](double value) {
 		return std::floor(value * 2 + 0.5) / 2;

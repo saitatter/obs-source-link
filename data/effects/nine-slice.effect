@@ -4,6 +4,14 @@ uniform texture2d image;
 uniform float4 src_insets;
 uniform float4 dst_insets;
 
+// Solid outer edge of the frame, and the corners to redraw inside it. Radii and sizes are in
+// canvas pixels; a negative radius keeps the artwork. Corner order: top-left, top-right,
+// bottom-left, bottom-right.
+uniform float4 outer_insets;
+uniform float4 corner_radii;
+uniform float2 corner_extent;
+uniform float2 drawn_size;
+
 sampler_state textureSampler {
 	Filter    = Linear;
 	AddressU  = Clamp;
@@ -38,12 +46,45 @@ float remapAxis(float u, float srcStart, float srcEnd, float dstStart, float dst
 	return srcStart + ((u - dstStart) / dstSpan) * srcSpan;
 }
 
+// Redraws a corner by continuing the straight sides next to it at the same depth, so every
+// line of the border follows the new corner. Returns the position to sample and the coverage.
+float3 shapeCorner(float2 uv)
+{
+	float2 start = outer_insets.xy;
+	float2 end = float2(1.0, 1.0) - outer_insets.zw;
+	bool atRight = uv.x > (start.x + end.x) * 0.5;
+	bool atBottom = uv.y > (start.y + end.y) * 0.5;
+	float radius = atBottom ? (atRight ? corner_radii.w : corner_radii.z)
+				: (atRight ? corner_radii.y : corner_radii.x);
+	if (radius < 0.0)
+		return float3(uv, 1.0);
+
+	float2 dist;
+	dist.x = (atRight ? end.x - uv.x : uv.x - start.x) * drawn_size.x;
+	dist.y = (atBottom ? end.y - uv.y : uv.y - start.y) * drawn_size.y;
+	float2 region = min(max(corner_extent + float2(1.0, 1.0), float2(radius, radius)),
+			    (end - start) * drawn_size * 0.5);
+	if (dist.x >= region.x || dist.y >= region.y)
+		return float3(uv, 1.0);
+
+	float depth = min(dist.x, dist.y);
+	float coverage = 1.0;
+	if (dist.x < radius && dist.y < radius) {
+		depth = radius - length(float2(radius, radius) - dist);
+		coverage = saturate(depth + 0.5);
+	}
+	float2 at = dist.x < dist.y ? float2(depth, region.y) : float2(region.x, depth);
+	at = at / drawn_size;
+	return float3(atRight ? end.x - at.x : start.x + at.x, atBottom ? end.y - at.y : start.y + at.y, coverage);
+}
+
 float4 PSMain(VertData v_in) : TARGET
 {
+	float3 shaped = shapeCorner(v_in.uv);
 	float2 uv;
-	uv.x = remapAxis(v_in.uv.x, src_insets.x, src_insets.z, dst_insets.x, dst_insets.z);
-	uv.y = remapAxis(v_in.uv.y, src_insets.y, src_insets.w, dst_insets.y, dst_insets.w);
-	return image.Sample(textureSampler, uv);
+	uv.x = remapAxis(shaped.x, src_insets.x, src_insets.z, dst_insets.x, dst_insets.z);
+	uv.y = remapAxis(shaped.y, src_insets.y, src_insets.w, dst_insets.y, dst_insets.w);
+	return image.Sample(textureSampler, uv) * shaped.z;
 }
 
 technique Draw

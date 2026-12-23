@@ -545,7 +545,9 @@ void runPlacement(QWidget *panel)
 	QImage artwork(1000, 600, QImage::Format_ARGB32);
 	for (int y = 0; y < artwork.height(); ++y)
 		for (int x = 0; x < artwork.width(); ++x) {
-			const int outer = std::min({x - 40, 959 - x, y - 40, 559 - y});
+			const int dx = std::max({64 - x, x - 935, 0}), dy = std::max({64 - y, y - 535, 0});
+			const int outer = std::min({x - 40, 959 - x, y - 40, 559 - y,
+						    static_cast<int>(std::floor(24 - std::hypot(dx, dy)))});
 			const int inside = std::min({x - 100, 899 - x, y - 100, 499 - y});
 			artwork.setPixel(x, y, qRgba(20, 20, 20, outer < 0 || inside >= 0 ? 0 : outer == 0 ? 64 : 255));
 		}
@@ -571,7 +573,7 @@ void runPlacement(QWidget *panel)
 			const int x = end ? rendered.width() - 1 : 0;
 			const int y = end ? rendered.height() - 1 : 0;
 			int bright = 0;
-			for (int i = 20; i < 200; ++i) {
+			for (int i = 40; i < 200; ++i) { // Past the rounded corner.
 				bright += qRed(rendered.pixel(x, end ? y - i : i)) > 70;
 				bright += qRed(rendered.pixel(end ? x - i : i, y)) > 70;
 			}
@@ -579,6 +581,86 @@ void runPlacement(QWidget *panel)
 			require(bright == 0, "docked frame covers the canvas sides it touches");
 		}
 	}
+
+	// A second scene shows the same frame source in the opposite corner.
+	const std::unique_ptr<obs_scene_t, decltype(&obs_scene_release)> other{
+		obs_scene_create_private("Opposite Corner"), &obs_scene_release};
+	require(other && obs_scene_add(other.get(), background.get()), "second scene created");
+	auto *opposite = obs_scene_add(other.get(), obs_sceneitem_get_source(frame));
+	require(opposite != nullptr, "shared frame added to the second scene");
+	lock->setChecked(true);
+	width->setValue(31);
+	const auto style = [&](int radius, bool fill) {
+		auto *edit = editor(panel, "editLink");
+		find<QDoubleSpinBox>(edit, "cornerRadius")->setValue(radius);
+		find<QCheckBox>(edit, "fillEdgeCorners")->setChecked(fill);
+		applyEditor(edit);
+		settle(320);
+	};
+	// Counts background pixels in a 12 pixel square inside each corner of the visible frame.
+	const auto exposed = [&](obs_source_t *target) {
+		const auto rendered = renderScene(target);
+		int x0 = rendered.width(), x1 = -1, y0 = rendered.height(), y1 = -1;
+		for (int y = 0; y < rendered.height(); ++y)
+			for (int x = 0; x < rendered.width(); ++x)
+				if (qRed(rendered.pixel(x, y)) < 40) {
+					x0 = std::min(x0, x);
+					x1 = std::max(x1, x);
+					y0 = std::min(y0, y);
+					y1 = std::max(y1, y);
+				}
+		require(x1 > x0 && y1 > y0, "rendered frame found");
+		std::array<int, 4> counts{};
+		for (int i = 0; i < 4; ++i)
+			for (int v = 0; v < 12; ++v)
+				for (int u = 0; u < 12; ++u) {
+					const int x = i % 2 ? x1 - u : x0 + u;
+					const int y = i / 2 ? y1 - v : y0 + v;
+					counts[i] += qRed(rendered.pixel(x, y)) > 70;
+				}
+		report(QString("Corner background pixels: %1 %2 %3 %4")
+			       .arg(counts[0])
+			       .arg(counts[1])
+			       .arg(counts[2])
+			       .arg(counts[3]));
+		return counts;
+	};
+	auto *mainScene = at->source.get();
+	style(-1, false);
+	press(Qt::Key_Home);
+	settle(320);
+	const auto original = exposed(mainScene);
+	require(std::ranges::all_of(original, [](int count) { return count > 0; }),
+		"rounded artwork exposes the background, so the check can fail");
+	obs_transform_info placed{};
+	obs_sceneitem_get_info2(frame, &placed);
+	style(-1, true);
+	const auto filled = exposed(mainScene);
+	require(!filled[0] && !filled[1] && !filled[2] && filled[3] == original[3],
+		"only corners at a canvas edge are filled");
+	obs_transform_info after{};
+	obs_sceneitem_get_info2(frame, &after);
+	require(after.pos.x == placed.pos.x && after.pos.y == placed.pos.y && after.scale.x == placed.scale.x &&
+			after.scale.y == placed.scale.y,
+		"filling corners does not move or resize the frame");
+	after.pos.x = 1920 - 959 * after.scale.x + .5f;
+	after.pos.y = 1080 - 559 * after.scale.y + .5f;
+	obs_sceneitem_set_info2(opposite, &after);
+	settle();
+	const auto mirrored = exposed(obs_scene_get_source(other.get()));
+	require(mirrored[0] > 0 && !mirrored[1] && !mirrored[2] && !mirrored[3],
+		"a shared frame gets its own corners in every scene");
+	style(0, false);
+	require(exposed(mainScene) == std::array<int, 4>{}, "radius 0 straightens every corner");
+	style(20, false);
+	const auto round = exposed(mainScene);
+	require(std::ranges::all_of(round, [&](int count) { return count > original[0]; }),
+		"a larger radius rounds every corner further");
+	style(20, true);
+	const auto mixed = exposed(mainScene);
+	require(!mixed[0] && !mixed[1] && !mixed[2] && mixed[3] == round[3], "filling overrides the radius at edges");
+	style(-1, false);
+	require(exposed(mainScene) == original, "original corners return");
 }
 
 void dockSizes(QDockWidget *dock)

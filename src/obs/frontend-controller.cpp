@@ -163,7 +163,7 @@ void FrontendController::suspend()
 	for (const auto &[id, link] : links_.links())
 		syncBorderFilter(scene(link.config.items[1].placement.sceneUuid), link.config, false, {});
 	scenes_.clear();
-	outerInsetsCache_.clear();
+	frameEdgesCache_.clear();
 	manual_.clear();
 	selected_.clear();
 	logStats();
@@ -299,38 +299,38 @@ Snapshots FrontendController::snapshots(const LinkConfig &config) const
 	return inspect(scene(config.items[0].placement.sceneUuid), config);
 }
 
-std::optional<Insets> FrontendController::frameOuterInsets(const LinkConfig &config) const
+std::optional<FrameEdges> FrontendController::frameEdges(const LinkConfig &config) const
 {
 	const auto path = frameImagePath(config);
 	if (path.empty())
 		return {};
-	auto &cached = outerInsetsCache_[path];
+	auto &cached = frameEdgesCache_[path];
 	const auto now = clock_.elapsed();
 	if (cached.checkedMs && now - *cached.checkedMs < imageRecheckMs)
-		return cached.insets;
+		return cached.edges;
 	cached.checkedMs = now;
 	const QFileInfo file(QString::fromStdString(path));
 	const auto mtime = file.isFile() ? file.lastModified().toMSecsSinceEpoch() : 0;
 	const auto size = file.isFile() ? file.size() : 0;
 	if (cached.mtimeMs == mtime && cached.fileSize == size)
-		return cached.insets;
+		return cached.edges;
 	cached.mtimeMs = mtime;
 	cached.fileSize = size;
 	const auto image = size ? loadAlpha(file.filePath()) : std::nullopt;
-	cached.insets = image ? detectOpaqueOuterInsets(image->bytes.data(), image->width, image->height)
-			      : std::nullopt;
-	return cached.insets;
+	cached.edges = image ? detectFrameEdges(image->bytes.data(), image->width, image->height) : std::nullopt;
+	return cached.edges;
 }
 
 Bounds FrontendController::pairVisualBounds(const LinkConfig &config, const std::array<Pose, 2> &poses,
 					    Vec2 frameSourceSize) const
 {
-	auto outer = frameOuterInsets(config);
-	if (!outer)
+	const auto edges = frameEdges(config);
+	if (!edges)
 		return combinedBounds(poses[0], poses[1]);
+	auto outer = edges->outer;
 	if (config.mode == Mode::Aperture && !paused_ && config.enabled)
-		outer = mapOuterInsets(*outer, config.aperture, renderedAperture(config, poses[0], frameSourceSize));
-	return combinedBounds(poses[0], insetPose(poses[1], *outer));
+		outer = mapOuterInsets(outer, config.aperture, renderedAperture(config, poses[0], frameSourceSize));
+	return combinedBounds(poses[0], insetPose(poses[1], outer));
 }
 
 std::optional<PlacementInfo> FrontendController::placementInfo(const std::string &id) const
@@ -473,8 +473,9 @@ void FrontendController::syncBorderFilters()
 {
 	// A shared frame source has one filter. Prefer the edited scene, then links that need it.
 	const auto priority = [this](const LinkConfig &config) {
-		const bool scaled = !paused_ && config.enabled && config.mode == Mode::Aperture &&
-				    (std::abs(config.borderScale - 1.0) > 1e-4 || config.preserveCorners);
+		const bool scaled =
+			!paused_ && config.enabled && config.mode == Mode::Aperture &&
+			(std::abs(config.borderScale - 1.0) > 1e-4 || config.preserveCorners || stylesCorners(config));
 		return std::pair{config.items[1].placement.sceneUuid == selected_, scaled};
 	};
 	std::map<std::string, const LinkConfig *> winners;
@@ -492,7 +493,11 @@ void FrontendController::syncBorderFilters()
 		if (priority(*config).second && config->preserveCorners)
 			if (const auto current = inspect(entry, *config); bothActive(current))
 				dst = renderedAperture(*config, current[0].pose, sourceSize(current[1]));
-		syncBorderFilter(entry, *config, !paused_, dst);
+		// Without an image to measure, assume the rounding stays within the border.
+		FrameEdges edges{{}, {config->aperture.left, config->aperture.top}};
+		if (stylesCorners(*config))
+			edges = frameEdges(*config).value_or(edges);
+		syncBorderFilter(entry, *config, !paused_, dst, edges);
 	}
 }
 

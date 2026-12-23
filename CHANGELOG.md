@@ -6,6 +6,7 @@
 
 - Added a collapsible **Quick placement** interactive 2D canvas pad in the Source Links dock to snap a linked pair to the 8 cardinal points or center, click and drag freely anywhere between them with an optional canvas edge margin (flush with the solid edge of the frame, so soft edge pixels leave no gap), and resize uniformly or non-uniformly (**W**/**H** sliders with **Lock ratio**, smart cover-crop on Content, and crisp 9-slice border corners). The pad grows with the dock.
 - Added an **Edge overlap** setting in Aperture mode (default `1.5` canvas px) that controls how far the content extends under the border.
+- Added **Corner radius** to straighten or round the outer corners of a border, and **Fill corners at canvas edges** to straighten only the corners that touch a canvas edge.
 
 ### Fixes
 

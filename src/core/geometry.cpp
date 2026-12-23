@@ -158,6 +158,11 @@ bool validOverlap(double overlap)
 	return std::isfinite(overlap) && overlap >= 0 && overlap <= maximumOverlap;
 }
 
+bool validCornerRadius(std::optional<double> radius)
+{
+	return !radius || (std::isfinite(*radius) && *radius >= 0 && *radius <= maximumCornerRadius);
+}
+
 Insets effectiveAperture(Insets aperture, double borderScale)
 {
 	if (!validInsets(aperture, Mode::Aperture) || !validBorderScale(borderScale) ||
@@ -439,6 +444,58 @@ std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t wid
 			    static_cast<double>(width - 1 - maxX) / width,
 			    static_cast<double>(height - 1 - maxY) / height};
 	return validInsets(result, Mode::Aperture) ? std::optional{result} : std::nullopt;
+}
+
+std::optional<FrameEdges> detectFrameEdges(const uint8_t *alpha, uint32_t width, uint32_t height)
+{
+	const auto outer = detectOpaqueOuterInsets(alpha, width, height);
+	if (!outer)
+		return {};
+	const auto pixel = [](double inset, uint32_t extent) {
+		return static_cast<uint32_t>(std::lround(inset * extent));
+	};
+	const uint32_t left = pixel(outer->left, width), right = width - 1 - pixel(outer->right, width);
+	const uint32_t top = pixel(outer->top, height), bottom = height - 1 - pixel(outer->bottom, height);
+	const uint32_t limit = std::min(right - left, bottom - top) / 4;
+	// Distance from a corner to the first solid pixel along one of its sides.
+	const auto rounding = [&](bool atRight, bool atBottom, bool alongX) {
+		std::vector<uint8_t> side;
+		for (uint32_t i = 0; i <= limit; ++i) {
+			const auto x = alongX ? (atRight ? right - i : left + i) : (atRight ? right : left);
+			const auto y = alongX ? (atBottom ? bottom : top) : (atBottom ? bottom - i : top + i);
+			side.push_back(alpha[static_cast<std::size_t>(y) * width + x]);
+		}
+		const double solid = 0.8 * std::ranges::max(side);
+		return std::ranges::find_if(side, [solid](uint8_t value) { return value >= solid; }) - side.begin();
+	};
+	std::ptrdiff_t largest = 0;
+	for (const bool atRight : {false, true})
+		for (const bool atBottom : {false, true})
+			for (const bool alongX : {false, true})
+				largest = std::max(largest, rounding(atRight, atBottom, alongX));
+	const auto extent = static_cast<double>(largest);
+	return FrameEdges{*outer, {extent / width, extent / height}};
+}
+
+std::array<std::optional<double>, 4> cornerRadii(const std::array<Vec2, 4> &visible, Vec2 canvasSize,
+						 std::optional<double> radius, bool fillEdges)
+{
+	constexpr double reach = 1; // Hand-placed frames often miss the canvas edge by a fraction of a pixel.
+	std::array<std::optional<double>, 4> result;
+	for (std::size_t i = 0; i < result.size(); ++i) {
+		const auto &at = visible[i];
+		const bool atEdge = at.x <= reach || at.y <= reach || at.x >= canvasSize.x - reach ||
+				    at.y >= canvasSize.y - reach;
+		result[i] = fillEdges && atEdge ? 0 : radius;
+	}
+	return result;
+}
+
+double coveringRadius(Vec2 contentInset)
+{
+	const double x = std::max(contentInset.x, 0.0);
+	const double y = std::max(contentInset.y, 0.0);
+	return x + y + std::sqrt(2 * x * y);
 }
 
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop)

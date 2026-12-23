@@ -115,6 +115,21 @@ LinkEditorDialog::LinkEditorDialog(FrontendController &controller, std::optional
 		config_.overlap = value;
 		updatePreview();
 	});
+	cornerRadius_ = new QDoubleSpinBox;
+	cornerRadius_->setObjectName("cornerRadius");
+	cornerRadius_->setKeyboardTracking(false);
+	cornerRadius_->setRange(-1, maximumCornerRadius);
+	cornerRadius_->setDecimals(0);
+	cornerRadius_->setSpecialValueText(label("Editor.CornerOriginal"));
+	cornerRadius_->setSuffix(label("Units.CanvasSuffix"));
+	cornerRadius_->setToolTip(label("Editor.CornerRadiusTooltip"));
+	cornerRadius_->setValue(config_.cornerRadius.value_or(-1));
+	borderLayout->addRow(label("Editor.CornerRadius"), cornerRadius_);
+	fillEdgeCorners_ = new QCheckBox(label("Editor.FillEdgeCorners"));
+	fillEdgeCorners_->setObjectName("fillEdgeCorners");
+	fillEdgeCorners_->setToolTip(label("Editor.FillEdgeCornersTooltip"));
+	fillEdgeCorners_->setChecked(config_.fillEdgeCorners);
+	borderLayout->addRow(QString{}, fillEdgeCorners_);
 	form->addRow(borderRow_);
 	connect(borderScale_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
 		config_.borderScale = value / 100.0;
@@ -214,6 +229,8 @@ LinkConfig LinkEditorDialog::draft() const
 	result.mode = static_cast<Mode>(geometry_->currentIndex());
 	result.direction = static_cast<Direction>(direction_->currentIndex());
 	result.syncVisibility = syncVisibility_->isChecked();
+	result.cornerRadius = cornerRadius_->value() < 0 ? std::nullopt : std::optional{cornerRadius_->value()};
+	result.fillEdgeCorners = fillEdgeCorners_->isChecked();
 	result.initialDriver = result.direction == Direction::Bidirectional
 				       ? static_cast<Endpoint>(driver_->currentIndex())
 				       : initialAuthority(result);

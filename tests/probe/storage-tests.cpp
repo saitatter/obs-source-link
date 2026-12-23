@@ -32,6 +32,8 @@ void storageTests()
 		link.aperture = {.1, .2, .05, .11};
 		link.margins = {10, 20, 5, 11};
 		link.overlap = i == 2 ? 0 : defaultOverlap;
+		link.cornerRadius = i ? std::optional{12.0 * (i - 1)} : std::nullopt;
+		link.fillEdgeCorners = i == 2;
 		require(manager.put(link) == ConfigError::None);
 	}
 	saveCollection(modules.get(), manager, nullptr);
@@ -43,7 +45,8 @@ void storageTests()
 		require(link.items == original.items && link.direction == original.direction &&
 			link.mode == original.mode && link.enabled == original.enabled &&
 			link.initialDriver == original.initialDriver && link.removed == original.removed &&
-			link.aperture.right == .05 && link.margins.bottom == 11 && link.overlap == original.overlap);
+			link.aperture.right == .05 && link.margins.bottom == 11 && link.overlap == original.overlap &&
+			link.cornerRadius == original.cornerRadius && link.fillEdgeCorners == original.fillEdgeCorners);
 	}
 	DataRef data{obs_data_get_obj(parsed.get(), "obs-source-link")};
 	auto *array = obs_data_get_array(data.get(), "links");
@@ -65,6 +68,10 @@ void storageTests()
 	require(loadCollection(parsed.get()).links.size() == 2);
 	obs_data_set_double(record.get(), "overlap", 3);
 	require(loadCollection(parsed.get()).links.front().overlap == 3);
+	obs_data_set_double(record.get(), "cornerRadius", -1);
+	require(loadCollection(parsed.get()).links.size() == 2);
+	obs_data_set_double(record.get(), "cornerRadius", 0);
+	require(loadCollection(parsed.get()).links.front().cornerRadius == 0);
 	obs_data_set_double(aperture.get(), "left", std::numeric_limits<double>::infinity());
 	require(loadCollection(parsed.get()).links.size() == 2);
 	obs_data_set_double(aperture.get(), "left", .95);

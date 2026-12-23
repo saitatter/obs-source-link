@@ -4,6 +4,7 @@
 #include <array>
 #include <compare>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace sl {
@@ -27,6 +28,13 @@ struct Pose {
 
 struct Insets {
 	double left{}, top{}, right{}, bottom{};
+};
+
+// Solid outer edge of the frame artwork, in fractions of its size.
+struct FrameEdges {
+	Insets outer{};
+	// Extent of the largest corner rounding inside that edge.
+	Vec2 rounding{};
 };
 
 enum class Endpoint { Content, Frame };
@@ -69,6 +77,9 @@ struct LinkConfig {
 	double borderScale{1.0};
 	double overlap{defaultOverlap};
 	bool preserveCorners{false};
+	// Outer corner radius in canvas pixels. Empty keeps the corners of the artwork.
+	std::optional<double> cornerRadius;
+	bool fillEdgeCorners{false};
 	bool enabled{true};
 	bool syncVisibility{false};
 	Endpoint initialDriver{Endpoint::Content};

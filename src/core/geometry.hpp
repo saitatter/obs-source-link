@@ -10,6 +10,7 @@ inline constexpr double canvasLimit = 1e6;
 inline constexpr double cornerTolerance = 0.42;
 inline constexpr double minimumExtent = 1e-6;
 inline constexpr double maximumOverlap = 50;
+inline constexpr double maximumCornerRadius = 500;
 
 Vec2 operator+(Vec2 a, Vec2 b);
 Vec2 operator-(Vec2 a, Vec2 b);
@@ -18,6 +19,7 @@ bool validPose(const Pose &pose);
 bool validInsets(Insets insets, Mode mode);
 bool validBorderScale(double scale);
 bool validOverlap(double overlap);
+bool validCornerRadius(std::optional<double> radius);
 Insets effectiveAperture(Insets aperture, double borderScale);
 Insets aspectAperture(Insets aperture, double borderScale, Vec2 frameSourceSize, Vec2 contentCanvasSize);
 // Aperture insets of the frame as rendered around the given content.
@@ -34,6 +36,12 @@ std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t w
 // Skips soft pixels outside the first solid line of each side.
 std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t width, uint32_t height,
 					      uint8_t threshold = 24);
+std::optional<FrameEdges> detectFrameEdges(const uint8_t *alpha, uint32_t width, uint32_t height);
+// Radius to draw for each visible corner, in the order of corners(). Empty keeps the artwork.
+std::array<std::optional<double>, 4> cornerRadii(const std::array<Vec2, 4> &visible, Vec2 canvasSize,
+						 std::optional<double> radius, bool fillEdges);
+// Largest radius that keeps the corner of the content, this far inside the frame, covered.
+double coveringRadius(Vec2 contentInset);
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop);
 std::array<int, 4> coverCrop(uint32_t sourceWidth, uint32_t sourceHeight, double targetWidth, double targetHeight);
 Pose translatePose(const Pose &pose, Vec2 delta);

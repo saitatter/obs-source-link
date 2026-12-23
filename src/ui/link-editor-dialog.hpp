@@ -37,9 +37,9 @@ private:
 	std::array<std::vector<ItemKey>, 2> options_;
 	std::array<QComboBox *, 2> endpoints_;
 	QComboBox *direction_, *geometry_, *units_, *driver_;
-	QCheckBox *syncVisibility_;
+	QCheckBox *syncVisibility_, *fillEdgeCorners_;
 	std::array<QDoubleSpinBox *, 4> insets_;
-	QDoubleSpinBox *borderScale_, *overlap_;
+	QDoubleSpinBox *borderScale_, *overlap_, *cornerRadius_;
 	QWidget *unitRow_, *borderRow_;
 	QLabel *computed_, *preview_;
 	QPushButton *capture_, *detect_, *apply_;

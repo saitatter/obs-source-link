@@ -82,7 +82,7 @@ private:
 		     const std::array<Observation, 2> &visibilityEvents = {});
 	void updateTimers();
 	void syncBorderFilters();
-	std::optional<Insets> frameOuterInsets(const LinkConfig &config) const;
+	std::optional<FrameEdges> frameEdges(const LinkConfig &config) const;
 	Bounds pairVisualBounds(const LinkConfig &config, const std::array<Pose, 2> &poses, Vec2 frameSourceSize) const;
 	QString beginEdit(const std::string &id, PairEdit &edit) const;
 	QString commitEdit(const std::string &id, PairEdit &edit, Vec2 anchor, double margin,
@@ -90,11 +90,11 @@ private:
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();
 
-	struct OuterInsetsCache {
+	struct FrameEdgesCache {
 		std::optional<qint64> checkedMs;
 		qint64 mtimeMs{};
 		qint64 fileSize{};
-		std::optional<Insets> insets;
+		std::optional<FrameEdges> edges;
 	};
 
 	SceneObserver observer_;
@@ -102,7 +102,7 @@ private:
 	std::vector<SceneEntry> scenes_;
 	std::optional<CollectionData> staged_;
 	DataRef opaque_;
-	mutable std::map<std::string, OuterInsetsCache> outerInsetsCache_;
+	mutable std::map<std::string, FrameEdgesCache> frameEdgesCache_;
 	QPointer<SourceLinksDock> dock_;
 	QTimer watchdog_, verification_;
 	QElapsedTimer clock_;

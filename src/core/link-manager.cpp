@@ -14,6 +14,7 @@ ConfigError LinkManager::validate(const LinkConfig &config) const
 	    a == b || config.items[0].sourceUuid.empty() || config.items[1].sourceUuid.empty() ||
 	    !validInsets(config.aperture, Mode::Aperture) || !validInsets(config.margins, Mode::FixedMargins) ||
 	    !validBorderScale(config.borderScale) || !validOverlap(config.overlap) ||
+	    !validCornerRadius(config.cornerRadius) ||
 	    (config.direction != Direction::Bidirectional && config.initialDriver != initialAuthority(config)))
 		return ConfigError::Invalid;
 

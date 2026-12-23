@@ -84,6 +84,7 @@ Choose **Aperture** (recommended for PNG and animated overlays) and fill the fou
 
 - Use **Border thickness** (`10%`-`400%`) to make a PNG or animated border thinner or thicker without changing the camera's size. When set to anything other than `100%`, OBS Source Link attaches a managed 9-slice GPU filter (`Source Link Border`) to the frame source and scales the outer frame to match.
 - **Edge overlap** (default `1.5` canvas px) extends the content slightly under the border so soft or rescaled opening edges do not show the background. Raise it if a thin line is still visible, for example with an enlarged frame, or use `0` for an exact fit.
+- **Corner radius** redraws the outer corners of the border: `Original` keeps the artwork, `0` makes them straight, larger values round them. **Fill corners at canvas edges** straightens only the corners that touch a canvas edge, so a rounded frame docked to a corner leaves no gap. Neither moves the frame or changes its thickness.
 - Pick a **Direction** (`Content drives frame`, `Frame drives content`, or `Bidirectional`).
 - Optionally check **Sync visibility** so toggling the OBS eye icon hides or shows the paired item automatically.
 - Review the live predicted position, size, and angle in the preview area, then click **Apply**.
@@ -131,6 +132,8 @@ Choose **Aperture** (recommended for PNG and animated overlays) and fill the fou
 | **Left / Top / Right / Bottom inset** | Distance from each outer edge of Frame (B) to the inner opening (in Aperture mode) or canvas pixels outside Content (A) (in Fixed outer margins mode). |
 | **Border thickness** | Aperture mode only (`10%`-`400%`, default `100%`). Scales the frame's border thickness via a managed 9-slice GPU filter while keeping Content (A) the exact same size and corners undistorted. |
 | **Edge overlap** | Aperture mode only (`0`-`50` canvas px, default `1.5`). Distance the content extends under each border side. Sides with a `0` inset stay flush. |
+| **Corner radius** | Aperture mode only (`Original`, or `0`-`500` canvas px). Redraws the outer corners from the straight sides next to them, limited so that Content stays covered. Corner artwork is replaced. |
+| **Fill corners at canvas edges** | Aperture mode only. Straightens the corners that touch a canvas edge, in every scene that shows the frame. Has no effect while the frame item uses an OBS scale filter. |
 | **Capture current placement** | Computes Aperture insets from the current canvas positions of Content (A) and Frame (B). Requires matching rotations and Content lying inside Frame. Resets Border thickness to `100%` and Edge overlap to `0`. |
 | **Detect opening** | Image-backed frames only. Scans the frame image's alpha channel to find the largest enclosed transparent opening and fills exact Aperture insets. Resets Border thickness to `100%` and Edge overlap to `1.5`. |
 | **Reset insets** | Resets all four insets to `0` (and Border thickness to `100%` and Edge overlap to `1.5` in Aperture mode). |
