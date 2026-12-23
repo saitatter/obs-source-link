@@ -496,7 +496,7 @@ void placement()
 	      near(visBounds.maxY + bl->y, 1080.0));
 
 	// Uniform scaling preserves aspect ratio and stays pinned to anchor + margin.
-	const Pose scaledFrame = scalePose(frame, 1.5);
+	const Pose scaledFrame = scalePoseXY(frame, 1.5, 1.5);
 	CHECK(near(scaledFrame.width, 540.0) && near(scaledFrame.height, 300.0));
 	const auto scaledBounds = combinedBounds(scaledFrame, scaledFrame);
 	const auto pinnedTr = placementDelta(scaledBounds, canvas, {1.0, 0.0}, 20.0);

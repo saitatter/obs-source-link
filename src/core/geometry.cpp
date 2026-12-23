@@ -407,27 +407,6 @@ std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t wid
 	return validInsets(result, Mode::Aperture) ? std::optional{result} : std::nullopt;
 }
 
-Insets effectiveOuterInsets(Insets outer, Insets aperture, double borderScale)
-{
-	if (!validInsets(outer, Mode::Aperture) || !validInsets(aperture, Mode::Aperture) ||
-	    !validBorderScale(borderScale) || std::abs(borderScale - 1.0) <= 1e-9)
-		return outer;
-	const double openW = 1.0 - aperture.left - aperture.right;
-	const double openH = 1.0 - aperture.top - aperture.bottom;
-	const double totalW = openW + borderScale * (aperture.left + aperture.right);
-	const double totalH = openH + borderScale * (aperture.top + aperture.bottom);
-	auto mapSide = [](double outerSide, double apertureSide, double scale, double total) {
-		if (outerSide <= apertureSide)
-			return (outerSide * scale) / total;
-		return (apertureSide * scale + (outerSide - apertureSide)) / total;
-	};
-	const Insets mapped{mapSide(outer.left, aperture.left, borderScale, totalW),
-			    mapSide(outer.top, aperture.top, borderScale, totalH),
-			    mapSide(outer.right, aperture.right, borderScale, totalW),
-			    mapSide(outer.bottom, aperture.bottom, borderScale, totalH)};
-	return validInsets(mapped, Mode::Aperture) ? mapped : outer;
-}
-
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop)
 {
 	const auto x = int64_t{width} - crop[0] - crop[2];
@@ -465,11 +444,6 @@ Pose translatePose(const Pose &pose, Vec2 delta)
 	Pose result = pose;
 	result.origin = pose.origin + delta;
 	return result;
-}
-
-Pose scalePose(const Pose &pose, double factor)
-{
-	return scalePoseXY(pose, factor, factor);
 }
 
 Pose scalePoseXY(const Pose &pose, double factorX, double factorY)

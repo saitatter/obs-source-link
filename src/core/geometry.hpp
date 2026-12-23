@@ -33,11 +33,9 @@ std::optional<Insets> detectTransparentAperture(const uint8_t *alpha, uint32_t w
 						uint8_t threshold = 128);
 std::optional<Insets> detectOpaqueOuterInsets(const uint8_t *alpha, uint32_t width, uint32_t height,
 					      uint8_t threshold = 24);
-Insets effectiveOuterInsets(Insets outer, Insets aperture, double borderScale);
 std::optional<Vec2> effectiveSize(uint32_t width, uint32_t height, const std::array<int, 4> &crop);
 std::array<int, 4> coverCrop(uint32_t sourceWidth, uint32_t sourceHeight, double targetWidth, double targetHeight);
 Pose translatePose(const Pose &pose, Vec2 delta);
-Pose scalePose(const Pose &pose, double factor);
 Pose scalePoseXY(const Pose &pose, double factorX, double factorY);
 Pose insetPose(const Pose &pose, Insets normalizedInsets);
 Bounds combinedBounds(const Pose &a, const Pose &b);

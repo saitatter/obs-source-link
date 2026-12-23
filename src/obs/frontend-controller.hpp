@@ -46,14 +46,27 @@ public:
 	QString saveLink(LinkConfig config);
 	QString setEnabled(const std::string &id, bool enabled, Endpoint driver);
 	QString syncLink(const std::string &id, Endpoint driver);
-	QString placeLink(const std::string &id, Vec2 normalizedAnchor, double margin);
-	QString resizeLink(const std::string &id, double widthPercent, Vec2 anchor, double margin);
+	QString placeLink(const std::string &id, Vec2 anchor, double margin);
+	QString resizeLink(const std::string &id, double fitPercent, Vec2 anchor, double margin);
 	QString resizeLinkNonUniform(const std::string &id, double widthPercent, double heightPercent, Vec2 anchor,
 				     double margin);
 	void removeLink(const std::string &id);
 	void pauseAll();
 
 private:
+	// One placement or resize gesture, from the inspected pair to the poses to write.
+	struct PairEdit {
+		LinkConfig config;
+		Snapshots current;
+		std::array<Pose, 2> poses;
+		Vec2 canvas;
+		Endpoint driver{Endpoint::Content};
+		bool active{};
+
+		bool align();
+		bool scale(double factorX, double factorY);
+	};
+
 	static void frontendEvent(obs_frontend_event event, void *self);
 	static void saveEvent(obs_data_t *data, bool saving, void *self);
 	void suspend();
@@ -70,6 +83,9 @@ private:
 	void syncBorderFilters();
 	std::optional<Insets> frameOuterInsets(const LinkConfig &config) const;
 	Bounds pairVisualBounds(const LinkConfig &config, const std::array<Pose, 2> &poses, Vec2 frameSourceSize) const;
+	QString beginEdit(const std::string &id, PairEdit &edit) const;
+	QString commitEdit(const std::string &id, PairEdit &edit, Vec2 anchor, double margin,
+			   std::optional<std::array<int, 4>> contentCrop = {});
 	const SceneEntry *scene(const std::string &uuid) const;
 	void logStats();
 

@@ -19,6 +19,7 @@ namespace sl {
 namespace {
 
 constexpr auto dockId = "obs-source-link.dock";
+constexpr int resizeIterations = 12;
 
 QString configError(ConfigError error)
 {
@@ -598,203 +599,137 @@ QString FrontendController::syncLink(const std::string &id, Endpoint driver)
 	return {};
 }
 
-QString FrontendController::placeLink(const std::string &id, Vec2 normalizedAnchor, double margin)
+QString FrontendController::beginEdit(const std::string &id, PairEdit &edit) const
 {
-	auto *link = links_.find(id);
-	if (!editable() || !link)
+	const auto at = links_.links().find(id);
+	if (!editable() || at == links_.links().end())
 		return label("Error.ReadOnly");
 	const auto canvas = canvasSize();
 	if (!canvas)
 		return label("Error.Geometry");
-	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
-	const auto current = inspect(entry, link->config);
-	if (current[0].status != Status::Active || current[1].status != Status::Active)
-		return statusDetail(usable(link->config, current));
-
-	const bool active = !paused_ && link->config.enabled;
-	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
-	std::array<Pose, 2> basePoses{current[0].pose, current[1].pose};
-	if (active) {
-		const auto driver = link->config.direction == Direction::Bidirectional
-					    ? link->runtime.authority.value_or(initialAuthority(link->config))
-					    : initialAuthority(link->config);
-		const auto solved = solve(link->config, driver, current[index(driver)].pose, frameSrc);
-		if (!solved)
-			return label("Error.Geometry");
-		basePoses[index(driver)] = current[index(driver)].pose;
-		basePoses[index(other(driver))] = *solved;
-	}
-	const auto bounds = pairVisualBounds(link->config, {basePoses[0], basePoses[1]}, frameSrc);
-	const auto delta = placementDelta(bounds, *canvas, normalizedAnchor, margin);
-	if (!delta)
-		return label("Error.Geometry");
-	if (std::hypot(delta->x, delta->y) < 0.01)
-		return {};
-
-	std::array<Pose, 2> desired{translatePose(basePoses[0], *delta), translatePose(basePoses[1], *delta)};
-	if (!validPose(desired[0]) || !validPose(desired[1]))
-		return label("Error.Geometry");
-	const auto result = observer_.writePair(entry, link->config, current, desired);
-	if (result.result != ApplyResult::Applied || !result.observed)
-		return label("Detail.Failed");
-
-	link->runtime.last = *result.observed;
-	link->runtime.pending.reset();
-	link->runtime.reversals = 0;
-	link->runtime.status = active ? Status::Active : Status::Paused;
-	++writes_;
-	return {};
+	const auto &link = at->second;
+	edit.config = link.config;
+	edit.canvas = *canvas;
+	edit.current = snapshots(link.config);
+	if (!bothActive(edit.current))
+		return statusDetail(usable(link.config, edit.current));
+	edit.active = !paused_ && link.config.enabled;
+	edit.driver = initialAuthority(link.config);
+	if (link.config.direction == Direction::Bidirectional)
+		edit.driver = link.runtime.authority.value_or(edit.driver);
+	edit.poses = {edit.current[0].pose, edit.current[1].pose};
+	return edit.align() ? QString{} : label("Error.Geometry");
 }
 
-QString FrontendController::resizeLink(const std::string &id, double widthPercent, Vec2 anchor, double margin)
+bool FrontendController::PairEdit::align()
 {
-	auto *link = links_.find(id);
-	if (!editable() || !link)
-		return label("Error.ReadOnly");
-	const auto canvas = canvasSize();
-	if (!canvas || !std::isfinite(widthPercent) || widthPercent < 1.0 || widthPercent > 200.0)
-		return label("Error.Geometry");
-	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
-	const auto current = inspect(entry, link->config);
-	if (current[0].status != Status::Active || current[1].status != Status::Active)
-		return statusDetail(usable(link->config, current));
+	if (!active)
+		return true;
+	const auto solved = solve(config, driver, poses[index(driver)], sourceSize(current[1]));
+	if (solved)
+		poses[index(other(driver))] = *solved;
+	return solved.has_value();
+}
 
-	const bool active = !paused_ && link->config.enabled;
-	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
-	Endpoint driver = Endpoint::Content;
-	std::array<Pose, 2> basePoses{current[0].pose, current[1].pose};
-	if (active) {
-		driver = link->config.direction == Direction::Bidirectional
-				 ? link->runtime.authority.value_or(initialAuthority(link->config))
-				 : initialAuthority(link->config);
-		const auto solved = solve(link->config, driver, current[index(driver)].pose, frameSrc);
-		if (!solved)
-			return label("Error.Geometry");
-		basePoses[index(driver)] = current[index(driver)].pose;
-		basePoses[index(other(driver))] = *solved;
-	}
+bool FrontendController::PairEdit::scale(double factorX, double factorY)
+{
+	for (auto &pose : poses)
+		pose = scalePoseXY(pose, factorX, factorY);
+	return align();
+}
 
-	const auto currentBounds = pairVisualBounds(link->config, {basePoses[0], basePoses[1]}, frameSrc);
-	const auto factor = fitScaleFactor(currentBounds, *canvas, widthPercent, margin);
-	if (!factor)
-		return label("Error.Geometry");
-	if (std::abs(*factor - 1.0) < 1e-4)
-		return {};
-
-	std::array<Pose, 2> scaled{};
-	if (active) {
-		scaled[index(driver)] = scalePose(basePoses[index(driver)], *factor);
-		const auto solved = solve(link->config, driver, scaled[index(driver)], frameSrc);
-		if (!solved)
-			return label("Error.Geometry");
-		scaled[index(other(driver))] = *solved;
-	} else {
-		scaled[0] = scalePose(basePoses[0], *factor);
-		scaled[1] = scalePose(basePoses[1], *factor);
-	}
-
-	const auto scaledBounds = pairVisualBounds(link->config, {scaled[0], scaled[1]}, frameSrc);
-	const auto delta = placementDelta(scaledBounds, *canvas, anchor, margin);
+QString FrontendController::commitEdit(const std::string &id, PairEdit &edit, Vec2 anchor, double margin,
+				       std::optional<std::array<int, 4>> contentCrop)
+{
+	const auto bounds = pairVisualBounds(edit.config, edit.poses, sourceSize(edit.current[1]));
+	const auto delta = placementDelta(bounds, edit.canvas, anchor, margin);
 	if (!delta)
 		return label("Error.Geometry");
-
-	std::array<Pose, 2> desired{translatePose(scaled[0], *delta), translatePose(scaled[1], *delta)};
-	if (!validPose(desired[0]) || !validPose(desired[1]))
-		return label("Error.Geometry");
-	const auto result = observer_.writePair(entry, link->config, current, desired);
+	for (auto &pose : edit.poses) {
+		pose = translatePose(pose, *delta);
+		if (!validPose(pose))
+			return label("Error.Geometry");
+	}
+	if (!contentCrop && samePose(edit.poses[0], edit.current[0].pose, 0.01) &&
+	    samePose(edit.poses[1], edit.current[1].pose, 0.01))
+		return {};
+	const auto result = observer_.writePair(scene(edit.config.items[0].placement.sceneUuid), edit.config,
+						edit.current, edit.poses, contentCrop);
 	if (result.result != ApplyResult::Applied || !result.observed)
 		return label("Detail.Failed");
 
-	link->runtime.last = *result.observed;
-	link->runtime.pending.reset();
-	link->runtime.reversals = 0;
-	link->runtime.status = active ? Status::Active : Status::Paused;
+	auto &link = *links_.find(id);
+	if (link.config.preserveCorners != edit.config.preserveCorners) {
+		link.config.preserveCorners = edit.config.preserveCorners;
+		obs_frontend_save();
+	}
+	link.runtime.last = *result.observed;
+	link.runtime.pending.reset();
+	link.runtime.reversals = 0;
+	link.runtime.status = edit.active ? Status::Active : Status::Paused;
 	++writes_;
 	syncBorderFilters();
 	return {};
+}
+
+QString FrontendController::placeLink(const std::string &id, Vec2 anchor, double margin)
+{
+	PairEdit edit;
+	if (const auto error = beginEdit(id, edit); !error.isEmpty())
+		return error;
+	return commitEdit(id, edit, anchor, margin);
+}
+
+QString FrontendController::resizeLink(const std::string &id, double fitPercent, Vec2 anchor, double margin)
+{
+	PairEdit edit;
+	if (const auto error = beginEdit(id, edit); !error.isEmpty())
+		return error;
+	// The overlap stays constant while the pair scales, so converge on the requested bounds.
+	for (int iteration = 0; iteration < resizeIterations; ++iteration) {
+		const auto bounds = pairVisualBounds(edit.config, edit.poses, sourceSize(edit.current[1]));
+		const auto factor = fitScaleFactor(bounds, edit.canvas, fitPercent, margin);
+		if (!factor)
+			return label("Error.Geometry");
+		if (std::abs(*factor - 1.0) < 1e-4)
+			break;
+		if (!edit.scale(*factor, *factor))
+			return label("Error.Geometry");
+	}
+	return commitEdit(id, edit, anchor, margin);
 }
 
 QString FrontendController::resizeLinkNonUniform(const std::string &id, double widthPercent, double heightPercent,
 						 Vec2 anchor, double margin)
 {
-	auto *link = links_.find(id);
-	if (!editable() || !link)
-		return label("Error.ReadOnly");
-	const auto canvas = canvasSize();
-	if (!canvas || !std::isfinite(widthPercent) || !std::isfinite(heightPercent) || widthPercent < 1.0 ||
-	    widthPercent > 200.0 || heightPercent < 1.0 || heightPercent > 200.0)
-		return label("Error.Geometry");
-	const double availW = canvas->x - 2.0 * margin;
-	const double availH = canvas->y - 2.0 * margin;
-	if (availW < minimumExtent || availH < minimumExtent)
+	PairEdit edit;
+	if (const auto error = beginEdit(id, edit); !error.isEmpty())
+		return error;
+	const Vec2 target{widthPercent / 100.0 * (edit.canvas.x - 2.0 * margin),
+			  heightPercent / 100.0 * (edit.canvas.y - 2.0 * margin)};
+	if (!(target.x >= minimumExtent && target.y >= minimumExtent))
 		return label("Error.Geometry");
 
-	const auto *entry = scene(link->config.items[0].placement.sceneUuid);
-	const auto current = inspect(entry, link->config);
-	if (current[0].status != Status::Active || current[1].status != Status::Active)
-		return statusDetail(usable(link->config, current));
-
-	const bool active = !paused_ && link->config.enabled;
-	const Vec2 frameSrc{static_cast<double>(current[1].width), static_cast<double>(current[1].height)};
-	LinkConfig effectiveConfig = link->config;
-	const bool enablePreserve = active && effectiveConfig.mode == Mode::Aperture &&
-				    !effectiveConfig.preserveCorners;
-	if (enablePreserve)
-		effectiveConfig.preserveCorners = true;
-
-	std::array<Pose, 2> poses{current[0].pose, current[1].pose};
-	if (active) {
-		const auto solved = solve(effectiveConfig, Endpoint::Content, poses[0], frameSrc);
-		if (!solved)
-			return label("Error.Geometry");
-		poses[1] = *solved;
-	}
-
-	const double targetW = (widthPercent / 100.0) * availW;
-	const double targetH = (heightPercent / 100.0) * availH;
-	for (int iter = 0; iter < 3; ++iter) {
-		const auto bounds = pairVisualBounds(effectiveConfig, {poses[0], poses[1]}, frameSrc);
+	// Independent axes always size Content first and keep the border corners undistorted.
+	edit.driver = Endpoint::Content;
+	edit.config.preserveCorners |= edit.active && edit.config.mode == Mode::Aperture;
+	edit.poses = {edit.current[0].pose, edit.current[1].pose};
+	if (!edit.align())
+		return label("Error.Geometry");
+	// The border does not scale linearly with Content, so converge on the requested bounds.
+	for (int iteration = 0; iteration < resizeIterations; ++iteration) {
+		const auto bounds = pairVisualBounds(edit.config, edit.poses, sourceSize(edit.current[1]));
 		if (bounds.width() < minimumExtent || bounds.height() < minimumExtent)
 			return label("Error.Geometry");
-		const double fx = targetW / bounds.width();
-		const double fy = targetH / bounds.height();
-		if (std::abs(fx - 1.0) < 1e-4 && std::abs(fy - 1.0) < 1e-4)
+		const Vec2 factor{target.x / bounds.width(), target.y / bounds.height()};
+		if (std::abs(factor.x - 1.0) < 1e-4 && std::abs(factor.y - 1.0) < 1e-4)
 			break;
-		poses[0] = scalePoseXY(poses[0], fx, fy);
-		if (active) {
-			const auto solved = solve(effectiveConfig, Endpoint::Content, poses[0], frameSrc);
-			if (!solved)
-				return label("Error.Geometry");
-			poses[1] = *solved;
-		} else {
-			poses[1] = scalePoseXY(poses[1], fx, fy);
-		}
+		if (!edit.scale(factor.x, factor.y))
+			return label("Error.Geometry");
 	}
-
-	const auto finalBounds = pairVisualBounds(effectiveConfig, {poses[0], poses[1]}, frameSrc);
-	const auto delta = placementDelta(finalBounds, *canvas, anchor, margin);
-	if (!delta)
-		return label("Error.Geometry");
-	std::array<Pose, 2> desired{translatePose(poses[0], *delta), translatePose(poses[1], *delta)};
-	if (!validPose(desired[0]) || !validPose(desired[1]))
-		return label("Error.Geometry");
-
-	const auto crop = coverCrop(current[0].width, current[0].height, desired[0].width, desired[0].height);
-	const auto result = observer_.writePair(entry, effectiveConfig, current, desired, crop);
-	if (result.result != ApplyResult::Applied || !result.observed)
-		return label("Detail.Failed");
-
-	if (enablePreserve) {
-		link->config.preserveCorners = true;
-		obs_frontend_save();
-	}
-	link->runtime.last = *result.observed;
-	link->runtime.pending.reset();
-	link->runtime.reversals = 0;
-	link->runtime.status = active ? Status::Active : Status::Paused;
-	++writes_;
-	syncBorderFilters();
-	return {};
+	const auto &content = edit.current[0];
+	return commitEdit(id, edit, anchor, margin,
+			  coverCrop(content.width, content.height, edit.poses[0].width, edit.poses[0].height));
 }
 
 void FrontendController::removeLink(const std::string &id)
