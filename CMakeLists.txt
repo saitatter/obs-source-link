@@ -5,7 +5,7 @@ if(SOURCE_LINK_BUILD_PLUGIN)
   include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/common/bootstrap.cmake" NO_POLICY_SCOPE)
   project(${_name} VERSION ${_version})
 else()
-  project(obs-source-link VERSION 0.2.0 LANGUAGES CXX)
+  project(obs-source-link VERSION 0.3.0 LANGUAGES CXX)
 endif()
 
 include(CTest)

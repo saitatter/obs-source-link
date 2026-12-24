@@ -100,13 +100,13 @@ Download the package for your platform from [Releases](https://github.com/saitat
 ### Windows x64 (Installer — recommended)
 
 1. Close OBS Studio.
-2. Run `obs-source-link-0.2.0-windows-x64-Installer.exe`. It installs automatically to `%ProgramData%\obs-studio\plugins\obs-source-link` and registers a standard Windows uninstaller.
+2. Run `obs-source-link-0.3.0-windows-x64-Installer.exe`. It installs automatically to `%ProgramData%\obs-studio\plugins\obs-source-link` and registers a standard Windows uninstaller.
 3. Start OBS and open **Docks -> Source Links**.
 
 ### Windows x64 (Portable ZIP)
 
 1. Close OBS Studio.
-2. Download `obs-source-link-0.2.0-windows-x64.zip`.
+2. Download `obs-source-link-0.3.0-windows-x64.zip`.
 3. For standard OBS, extract the `obs-source-link` directory into `%ProgramData%\obs-studio\plugins` so the layout contains:
    - `%ProgramData%\obs-studio\plugins\obs-source-link\bin\64bit\obs-source-link.dll`
    - `%ProgramData%\obs-studio\plugins\obs-source-link\data\locale\en-US.ini`
@@ -116,8 +116,8 @@ Download the package for your platform from [Releases](https://github.com/saitat
 
 ### macOS and Ubuntu Linux
 
-- **macOS (Universal):** Run `obs-source-link-0.2.0-macos-universal.pkg` (built in CI; not yet runtime-tested on physical macOS hardware).
-- **Ubuntu 24.04 x86_64:** Install `obs-source-link-0.2.0-x86_64-linux-gnu.deb` with `sudo apt install ./obs-source-link-0.2.0-x86_64-linux-gnu.deb` (built in CI; not yet runtime-tested on physical Linux hardware).
+- **macOS (Universal):** Run `obs-source-link-0.3.0-macos-universal.pkg` (built in CI; not yet runtime-tested on physical macOS hardware).
+- **Ubuntu 24.04 x86_64:** Install `obs-source-link-0.3.0-x86_64-linux-gnu.deb` with `sudo apt install ./obs-source-link-0.3.0-x86_64-linux-gnu.deb` (built in CI; not yet runtime-tested on physical Linux hardware).
 
 To upgrade, close OBS and run the new installer or replace the plugin files. To uninstall, use Windows Settings -> Installed Apps (for the installer) or close OBS and delete the plugin directory; OBS will keep rendering your sources at their last saved positions.
 
@@ -188,7 +188,7 @@ cmake --preset windows-x64
 cmake --build --preset windows-x64
 ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
 cmake --install build_x64 --config RelWithDebInfo --prefix release/RelWithDebInfo
-cmake -E chdir release/RelWithDebInfo cmake -E tar cf ../obs-source-link-0.2.0-windows-x64.zip --format=zip obs-source-link
+cmake -E chdir release/RelWithDebInfo cmake -E tar cf ../obs-source-link-0.3.0-windows-x64.zip --format=zip obs-source-link
 ```
 
 The geometry and synchronization tests also build independently without OBS or Qt:

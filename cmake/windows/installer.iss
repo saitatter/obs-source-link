@@ -6,7 +6,7 @@
   #define AppId "obs-source-link"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.3.0"
 #endif
 #ifndef AppPublisher
   #define AppPublisher "OBS Source Link contributors"
@@ -24,7 +24,7 @@
   #define OutputDir "..\..\release"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "obs-source-link-0.2.0-windows-x64-Installer"
+  #define OutputBaseFilename "obs-source-link-0.3.0-windows-x64-Installer"
 #endif
 
 [Setup]
